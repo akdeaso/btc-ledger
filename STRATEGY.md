@@ -34,6 +34,16 @@ risk on a confirmed multi-hour regime move:
   rather than its low, because kit lows are BTC-quoted wick extremes and a
   break of the low literally never fires before the trail. A close above the
   red candle's high invalidates the watch.
+- **Euphoria red-close exit (v7)**: when the parabolic context is extreme
+  — 16-step return ≥ +6%, twice the arming threshold — the first red candle
+  is itself the exit, with no wait for a break confirmation. The method
+  comes from the us-market-bubble-detector skill's Euphoria phase (risk
+  budget 40–50%, "accelerate profit-taking"): the first distribution candle
+  is the sell signal, not merely a watch. On the practice window the only
+  rally candle that passes this gate is RAY's step 251 (10-green run, 16-step
+  return +7.41%, acceleration 1.74); the red candles at 232 (+3.50%) and 236
+  (+4.94%) fail the threshold, 238/240 (+6.5%) fail on a 1-candle run, and
+  the SOL leg never reaches +6% (max +4.09%).
 - **Risk controls**: an equity drawdown guard liquidates everything at a 2.5%
   drawdown from the peak (active through the whole window, including the late
   hold); a loss budget pauses new entries after 2% of realized losses;
@@ -50,16 +60,20 @@ runs on the same feed give the same answers.
 
 | | Score | Final BTC | Worst drawdown | Trades |
 |---|---|---|---|---|
-| This bot (v6) | **1.088467** | 1.115212 | 2.40% | 3 |
+| This bot (v7) | **1.091135** | 1.117946 | 2.40% | 3 |
+| v6 (submitted 2026-12-07) | 1.088467 | 1.115212 | 2.40% | 3 |
 | v4 (submitted 2026-12-07) | 1.084305 | 1.110948 | 2.40% | 3 |
 | v3 (submitted 2026-12-07) | 1.049039 | 1.071338 | 2.08% | 8 |
 | Momentum baseline | 0.620892 | 0.787967 | 21.20% | 440 |
 | Hold | 1.000000 | 1.000000 | 0.00% | 0 |
 
-v6's three trades: all-in RAY at step 230, out at step 252 on the parabolic
-first-red exit (one step before v4's trailing stop at 253), all-in SOL at
-step 255, held to the end. v4's three trades: all-in RAY at step 230, out at
-step 253 on the trailing stop, all-in SOL at step 255, held to the end.
+v7's three trades: all-in RAY at step 230, out at step 251 on the euphoria
+red-close exit (one step before v6's first-red exit at 252), all-in SOL at
+step 255, held to the end. v6's three trades: all-in RAY at step 230, out at
+step 252 on the parabolic first-red exit (one step before v4's trailing stop
+at 253), all-in SOL at step 255, held to the end. v4's three trades: all-in
+RAY at step 230, out at step 253 on the trailing stop, all-in SOL at step
+255, held to the end.
 v3's extra round trips in the same rally (re-entering ETH at 272, exiting at
 277 on a −1.9% shock candle) cost fees and the final leg. The v4 changes
 were measured over three iteration rounds (wider/staged trails, earlier
