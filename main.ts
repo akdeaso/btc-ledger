@@ -1,165 +1,185 @@
-// BTC Ledger bot: a causal multi-horizon trend rider, v6 (enhancement 12).
+// BTC Ledger — trend rider v6.
 //
-// The read of the market, in one paragraph: at the 15-minute scale these three
-// BTC-quoted pairs have no causal edge once the 0.6% round-trip fee is paid —
-// single-candle returns even mean-revert slightly — so the bot sits in BTC
-// (the numeraire) through chop and only takes risk on a confirmed multi-hour
-// regime move: the 16-step (4h) log return above 1.2%, the 48-step (12h) log
-// return above 2%, the close above its 24-step EMA, and at least two of the
-// three assets showing a 12h return above 1.5% (breadth: a lone asset's 12h
-// spike in chop is usually a top that mean-reverts). It goes all in (100% of
-// total holdings) on the first asset that confirms — the rally leader — and
-// rides with a 1.5% trailing stop from the position's peak and a single-candle
-// shock exit. Two things the v3 bot got wrong on the practice window, fixed
-// here: (1) it split 80/20 across two assets by line order, diluting the
-// leader; (2) it kept exiting in the last stretch of the rally (steps 270,
-// 277), paying fees and locking in pullback dips while the house liquidates
-// anyway at the latest close — so from step 264 on it holds through
-// everything except a latched drawdown-guard liquidation. The momentum-fade
-// and EMA exits are gone: on the practice window they never fired, and on
-// block-bootstrap chop windows they only added losing exits.
+// Ide dasarnya sederhana: di skala 15 menit, ketiga pasangan yang dikutip
+// dalam BTC ini hampir tidak punya keunggulan kausal setelah biaya 0,6%
+// pulang-pergi dibayar — candle tunggal bahkan cenderung mean-revert.
+// Jadi bot ini berdiam di BTC (numeraire) selama pasar chop, dan baru
+// mengambil risiko ketika sebuah pergerakan multi-jam terkonfirmasi.
 //
-// v6 adds one exit, from the parabolic-short-trade-planner skill (Qullamaggie
-// first-red trigger, enhancement iteration 12, hypothesis H29): after a
-// parabolic green run (3+ consecutive green closes, 16-step return >= 3%,
-// 3-step/10-step mean-return acceleration > 1), the first red candle arms an
-// exhaustion watch, and a later close below that red candle's close exits.
-// On the practice window this sells the RAY leg at step 252 instead of the
-// 1.5% trail at 253 (same SOL leg from 255), lifting the local practice
-// score 1.084305 -> 1.088467 at the same 2.40% drawdown, with the 40
-// block-bootstrap median unchanged (0.9526) and mean 0.9785 vs 0.9787.
-// The trigger level is the red candle's CLOSE, not its low: kit lows are
-// BTC-quoted wick extremes, so a break of the low literally never fires
-// before the trail; the close is the comparable confirmation level. A close
-// above the red candle's high invalidates the watch, and a new red candle
-// while parabolically armed replaces it (first red per green run).
-// Every decision uses only candles already closed. No randomness, no clock,
-// no network: two runs on the same feed give the same answers.
+// Masuk (all-in 100% pada aset pertama yang lolos, yaitu pemimpin rally):
+// return log 16 langkah >= +1,2% dan return log 48 langkah >= +2%, close di
+// atas EMA-24, minimal dua dari tiga aset punya return 48 langkah >= +1,5%
+// (breadth — lonjakan satu aset sendirian di chop biasanya puncak yang
+// berbalik), dan z-score return 16 langkah >= -0,5. Re-entry hanya di atas
+// harga jual terakhir + 1%, jeda 8 langkah setelah jual, tidak ada beli baru
+// di/lewat langkah 280, dan anggaran kerugian 2% menghentikan entry selama
+// 48 langkah. Piramida 40% bila return 16 langkah masih >= +1% setelah
+// minimal 8 langkah sejak entry dan kas >= 20% ekuitas.
 //
-// The bot mirrors the house ledger exactly from its own decisions and the
-// observed opens and closes (fills land at the next candle's open, 0.3% fee),
-// so sizing uses true total holdings and the drawdown guard uses true equity.
-// The mirror is a float approximation of the engine's exact integers; it is
-// only used for decisions, never for anything the grader scores.
+// Keluar: trailing stop 1,5% dari puncak posisi, dan exit kejut bila satu
+// candle turun lebih dari 1,5% (log close - log open). Guard drawdown 2,5%
+// dari puncak ekuitas melikuidasi segalanya dan menahan entry 8 langkah;
+// guard tetap aktif sampai akhir window. Mulai langkah 264 bot hanya hold
+// (kecuali guard): rumah toh melikuidasi di close terakhir, jadi keluar di
+// ujung window hanya membayar fee dan mengunci penurunan sesaat.
 //
-// Protocol (agent-fun/btc-ledger/v1): one JSON object per line in on stdin,
-// exactly one decision line out per line in, until stdin closes, then exit.
-//   In:  {"asset":"ETH","t":<close ms>,"open":"…","high":"…","low":"…","close":"…","volume":"0"}
-//   Out: {"action":"hold"} | {"action":"buy","pct":N} | {"action":"sell","pct":N}
-// Prices are decimal integer strings in pBTC per whole unit of the asset.
-// Runs as `node main.ts` (Node 22.18+ runs this erasable TypeScript as it is).
+// Tambahan v6 — exit kelelahan parabolik ("first red"): setelah rentetan
+// candle hijau yang parabolik (minimal 3 hijau berurutan, return 16 langkah
+// >= +3%, dan return rata-rata 3 langkah terakhir tumbuh lebih cepat dari
+// rata-rata 10 langkah), candle merah pertama memasang pengawas; bila close
+// berikutnya menembus ke bawah close candle merah itu, posisi ditutup.
+// Level pemicunya close candle merah — bukan low-nya, karena low di kit ini
+// adalah wick ekstrem hasil kuotasi BTC dan penembusannya secara harfiah
+// tidak pernah terjadi sebelum trailing stop. Close di atas high candle
+// merah membatalkan pengawas; candle merah baru selagi pengawas aktif
+// menggantikannya. Hanya sebelum langkah 264, hanya untuk posisi yang
+// dipegang; shock dan guard selalu didahulukan.
+//
+// Bot ini mencerminkan ledger rumah dari keputusannya sendiri plus open dan
+// close yang diamati: fill terjadi di open candle berikutnya dengan fee
+// 0,3%, dan semua pembulatan memakai floor seperti mesin rumah. Setiap
+// keputusan hanya memakai candle yang sudah tertutup. Deterministik: tanpa
+// acak, tanpa jam, tanpa jaringan.
 
-const STEP_MS = 15 * 60_000;
+import * as readline from "node:readline";
+
 const PBTC = 1e12;
-const HOLD = { action: "hold" } as const;
+const STEP_MS = 15 * 60 * 1000;
+const FEE_KEEP = 9970; // bayar fee 0,3%: simpan 9970/10000
+const FEE_DEN = 10000;
 
-// Tuned on the kit's practice window (2026-12-01..04) and checked for
-// stability across its halves and against 40 block-bootstrap windows;
-// thresholds are deliberately round and the optimum is flat, because the
-// final window is fresh data and a spiked fit would not survive it.
-// v4 changes vs v3 (enhancement iteration 1, measured over 3 rounds):
-// BUY_BASE 80 -> 100 (concentrate in the rally leader); fade/EMA exits
-// removed; END_NO_EXIT 264 with a pure hold in the late window (guard only).
-const EMA_LEN = 24; // trend filter length, steps
-const R_MID = 16; // mid momentum window, steps (4h)
-const R_LONG = 48; // long momentum window, steps (12h)
-const ENTER_R_MID = 0.012; // min 16-step log return to enter
-const ENTER_R_LONG = 0.02; // min 48-step log return to enter
-const ENTER_Z = -0.5; // min cross-sectional z of the 16-step return
-const BREADTH_R_LONG = 0.015; // min 48-step return for breadth counting
-const BREADTH_MIN = 2; // min assets above it to enter
-const BUY_BASE = 100; // first buy, pct of total holdings (all in on the leader)
-const PYRAMID_AFTER = 8; // steps after entry before adding
-const PYRAMID_R_MID = 0.01; // 16-step return still above this to add
-const PYRAMID_PCT = 40; // add-on buy, pct of total holdings
-const PYRAMID_MIN_BTC = 0.2; // min BTC share of equity to allow a pyramid add
-const TRAIL = 0.015; // sell when close falls this far below the position peak
-const SHOCK = -0.015; // single-candle log drop -> immediate exit
-const GUARD_DD = 0.025; // equity drawdown from peak -> liquidate all
-const GUARD_COOLDOWN = 8; // steps of standdown after a guard liquidation
-const COOLDOWN = 8; // steps after a sell before re-buying the same asset
-const REENTRY_MARKUP = 0.01; // re-buy only above last sell fill price x (1+this)
-const LOSS_BUDGET = 0.02; // pause entries after this much realized loss
-const LOSS_COOLDOWN = 48; // steps to pause after the loss budget trips
-const END_NO_BUY = 280; // no new buys at/after this step
-const END_NO_EXIT = 264; // from this step, hold: only a guard exit may sell
-// H29 (v6, skill parabolic-short-trade-planner): parabolic first-red exit.
-const PARA_R16 = 0.03; // parabolic context: 16-step log return >= 3%
-const PARA_RUN = 3; // min consecutive green closes (skill: >= 3 green candles)
-const PARA_ACCEL = 1.0; // acceleration ratio (mean return 3 / mean return 10) > 1
+// Parameter efektif: default P dari strat24.py + override V4
+// (buy_base 100, exit_r_mid off, exit_ema off, end_no_exit 264,
+// late_block_shock + late_allow_guard) + lever H29 (para_exit on).
+const EMA_LEN = 24;
+const R_MID = 16;
+const R_LONG = 48;
+const ENTER_R_MID = 0.012;
+const ENTER_R_LONG = 0.02;
+const ENTER_Z = -0.5;
+const BUY_BASE = 100;
+const PYRAMID_AFTER = 8;
+const PYRAMID_R_MID = 0.01;
+const PYRAMID_PCT = 40;
+const PYRAMID_MIN_BTC = 0.2;
+const TRAIL = 0.015;
+const SHOCK = -0.015;
+const GUARD_DD = 0.025;
+const GUARD_COOLDOWN = 8;
+const COOLDOWN = 8;
+const REENTRY_MARKUP = 0.01;
+const LOSS_BUDGET = 0.02;
+const LOSS_COOLDOWN = 48;
+const BREADTH_R_LONG = 0.015;
+const BREADTH_MIN = 2;
+const END_NO_BUY = 280;
+const END_NO_EXIT = 264;
+const PARA_R16 = 0.03;
+const PARA_RUN = 3;
+const PARA_ACCEL = 1.0;
 
-type Pending = { side: "buy" | "sell"; amount: number; t: number };
+interface Candle {
+  asset: string;
+  t: number;
+  o: number;
+  h: number;
+  l: number;
+  c: number;
+}
 
-const hist = new Map<string, number[]>(); // asset -> log closes
-const opens = new Map<string, number[]>(); // asset -> log opens (green/red candles)
-const ema = new Map<string, number>(); // asset -> EMA of log close
-const qty = new Map<string, number>(); // asset -> position qty (1e-12 units)
-const cost = new Map<string, [number, number]>(); // asset -> [qty, total cost pBTC]
-const latest = new Map<string, number>(); // asset -> latest close (pBTC)
-const pending = new Map<string, Pending>();
-const posPeak = new Map<string, number>(); // asset -> highest log close since entry
-const paraWatch = new Map<string, { redClose: number; redHigh: number }>(); // H29
-const lastSellStep = new Map<string, number>();
-const lastSellPrice = new Map<string, number>(); // asset -> last sell fill open
-const entryStep = new Map<string, number>();
+interface Pending {
+  side: "buy" | "sell";
+  amount: number;
+  t: number;
+}
 
-let btc = PBTC; // BTC balance, pBTC
-let peak = PBTC; // equity peak, pBTC
-let realized = 0; // realized P&L (pBTC) since the last loss-budget reset
+interface ParaWatch {
+  redClose: number;
+  redHigh: number;
+}
+
+type Decision = { action: "hold" } | { action: "buy" | "sell"; pct: number };
+
+// --- state (cermin ledger sendiri) ---
+const hist: Record<string, number[]> = {}; // log close per aset
+const opens: Record<string, number[]> = {}; // log open per aset
+const hl: Record<string, [number, number][]> = {}; // (log high, log low)
+const ema: Record<string, number> = {};
+let btc = PBTC;
+const qty: Record<string, number> = {};
+const pending: Record<string, Pending> = {};
+const latest: Record<string, number> = {};
+let peak = PBTC;
 let standdownUntil = -1;
 let guardLatched = false;
-let step = 0;
-let lastT = -1;
+const lastSellStep: Record<string, number> = {};
+const lastSellPrice: Record<string, number> = {};
+const cost: Record<string, [number, number]> = {}; // [qty, spend] per aset
+let realized = 0;
+const entryStep: Record<string, number> = {};
+const posPeak: Record<string, number> = {};
+const lastTrailLevel: Record<string, number> = {};
+const paraWatch: Record<string, ParaWatch> = {};
+let firstT = -1;
 
-/** Total holdings: BTC balance plus every position at its latest close. */
+function ret(asset: string, n: number): number | null {
+  const h = hist[asset];
+  if (!h || h.length <= n) return null;
+  return h[h.length - 1] - h[h.length - 1 - n];
+}
+
 function equity(): number {
   let e = btc;
-  for (const [a, q] of qty) {
-    if (q > 0) e += (q * latest.get(a)!) / PBTC;
+  for (const a of Object.keys(qty)) {
+    const q = qty[a];
+    if (q > 0) e += (q * latest[a]) / PBTC;
   }
   return e;
 }
 
-function ret(asset: string, n: number): number | null {
-  const h = hist.get(asset);
-  if (h === undefined || h.length <= n) return null;
-  return h[h.length - 1] - h[h.length - 1 - n];
+function reservedBuys(): number {
+  let s = 0;
+  for (const a of Object.keys(pending)) {
+    const p = pending[a];
+    if (p.side === "buy") s += p.amount;
+  }
+  return s;
 }
 
-/** Settle a pending order for this asset at this candle's open, when this is
- * the very next step after the decision; otherwise the order was rejected. */
+// Fill order yang diputuskan di candle sebelumnya, di open candle ini.
+// Bila candle aset ini absen satu langkah, order hangus (t tidak cocok).
 function applyFill(asset: string, t: number, openPx: number): void {
-  const pend = pending.get(asset);
-  if (pend === undefined) return;
+  const pend = pending[asset];
+  if (!pend) return;
   if (t !== pend.t + STEP_MS) {
-    pending.delete(asset);
+    delete pending[asset];
     return;
   }
-  pending.delete(asset);
+  delete pending[asset];
   if (pend.side === "buy") {
     const spend = pend.amount;
-    const q = Math.floor((Math.floor((spend * 9970) / 10000) * PBTC) / openPx);
+    const q = Math.floor((Math.floor((spend * FEE_KEEP) / FEE_DEN) * PBTC) / openPx);
     if (q <= 0) return;
     btc -= spend;
-    qty.set(asset, (qty.get(asset) ?? 0) + q);
-    // Never lower the trailing-stop peak on a later fill (a pyramid buy
-    // filling below the peak would otherwise loosen the stop).
-    posPeak.set(asset, Math.max(posPeak.get(asset) ?? -1e18, Math.log(openPx)));
-    const cq = cost.get(asset) ?? [0, 0];
+    qty[asset] = (qty[asset] ?? 0) + q;
+    posPeak[asset] = Math.max(posPeak[asset] ?? -1e18, Math.log(openPx));
+    const cq = cost[asset] ?? [0, 0];
     cq[0] += q;
     cq[1] += spend;
-    cost.set(asset, cq);
+    cost[asset] = cq;
   } else {
     const q = pend.amount;
     const gross = Math.floor((q * openPx) / PBTC);
-    const proceeds = Math.floor((gross * 9970) / 10000);
+    const proceeds = Math.floor((gross * FEE_KEEP) / FEE_DEN);
     btc += proceeds;
-    qty.set(asset, (qty.get(asset) ?? 0) - q);
-    posPeak.delete(asset);
-    paraWatch.delete(asset); // H29: the exhaustion watch dies with the position
-    lastSellPrice.set(asset, openPx);
-    const cq = cost.get(asset);
-    if (cq !== undefined && cq[0] > 0) {
+    qty[asset] = (qty[asset] ?? 0) - q;
+    if (qty[asset] <= 0) {
+      delete posPeak[asset];
+      delete paraWatch[asset];
+    }
+    lastSellPrice[asset] = openPx;
+    const cq = cost[asset];
+    if (cq && cq[0] > 0) {
       const avg = cq[1] / cq[0];
       realized += proceeds - q * avg;
       cq[0] -= q;
@@ -168,213 +188,187 @@ function applyFill(asset: string, t: number, openPx: number): void {
   }
 }
 
-function decide(line: string): object {
-  let c: { asset?: unknown; t?: unknown; open?: unknown; high?: unknown; close?: unknown };
-  try {
-    c = JSON.parse(line);
-  } catch {
-    return HOLD;
-  }
-  if (c === null || typeof c !== "object") return HOLD;
-  const { asset, t, open, high, close } = c;
-  if (
-    typeof asset !== "string" ||
-    !Number.isSafeInteger(t) ||
-    typeof open !== "string" ||
-    typeof high !== "string" ||
-    typeof close !== "string" ||
-    !/^[0-9]{1,20}$/.test(open) ||
-    !/^[0-9]{1,20}$/.test(high) ||
-    !/^[0-9]{1,20}$/.test(close)
-  ) {
-    return HOLD;
-  }
-  const o = Number(open);
-  const hh = Number(high);
-  const k = Number(close);
-  if (t !== lastT) {
-    lastT = t as number;
-    step += 1;
-  }
-  const s = step - 1; // steps are 0-based; the first line is step 0
-  const a = asset as string;
-  const tt = t as number;
+function decide(step: number, cd: Candle): Decision {
+  const asset = cd.asset;
+  const t = cd.t;
+  const o = cd.o;
+  const c = cd.c;
 
-  applyFill(a, tt, o);
-  latest.set(a, k);
-  const lc = Math.log(k);
-  let h = hist.get(a);
-  if (h === undefined) hist.set(a, (h = []));
+  applyFill(asset, t, o);
+  latest[asset] = c;
+  const lc = Math.log(c);
+  const h = (hist[asset] ??= []);
   h.push(lc);
-  let op = opens.get(a);
-  if (op === undefined) opens.set(a, (op = []));
-  op.push(o > 0 ? Math.log(o) : lc);
-  const alpha = 2 / (EMA_LEN + 1);
-  ema.set(a, ema.has(a) ? ema.get(a)! + alpha * (lc - ema.get(a)!) : lc);
+  (opens[asset] ??= []).push(o > 0 ? Math.log(o) : lc);
+  (hl[asset] ??= []).push([Math.log(cd.h), Math.log(cd.l)]);
+  const a1 = 2 / (EMA_LEN + 1);
+  ema[asset] = asset in ema ? ema[asset] + a1 * (lc - ema[asset]) : lc;
 
-  // Cross-sectional z of the 16-step returns.
-  const mids = new Map<string, number>();
-  for (const [name] of hist) {
-    const r = ret(name, R_MID);
-    if (r !== null) mids.set(name, r);
+  // Return 16 langkah semua aset + z-score cross-sectional-nya.
+  const mids: Record<string, number> = {};
+  for (const a of Object.keys(hist)) {
+    const r = ret(a, R_MID);
+    if (r !== null) mids[a] = r;
   }
-  const z = new Map<string, number>();
-  if (mids.size >= 2) {
-    const vals = [...mids.values()];
-    const mu = vals.reduce((x, y) => x + y, 0) / vals.length;
-    const sd = Math.sqrt(vals.reduce((x, y) => x + (y - mu) * (y - mu), 0) / vals.length) || 1e-9;
-    for (const [name, v] of mids) z.set(name, (v - mu) / sd);
+  const z: Record<string, number> = {};
+  const mvals = Object.values(mids);
+  if (mvals.length >= 2) {
+    const mu = mvals.reduce((s, v) => s + v, 0) / mvals.length;
+    let sd = Math.sqrt(
+      mvals.reduce((s, v) => s + (v - mu) * (v - mu), 0) / mvals.length,
+    );
+    if (sd === 0) sd = 1e-9;
+    for (const a of Object.keys(mids)) z[a] = (mids[a] - mu) / sd;
   }
 
+  // Ekuitas + guard drawdown (latch + standdown 8 langkah).
   const eq = equity();
   if (eq > peak) peak = eq;
   const dd = peak > 0 ? (peak - eq) / peak : 0;
-  // Edge-triggered guard: latch once per drawdown episode, then reset the
-  // peak to current equity so a flat BTC balance cannot re-latch forever.
   if (dd >= GUARD_DD && !guardLatched) {
     guardLatched = true;
-    standdownUntil = s + GUARD_COOLDOWN;
+    standdownUntil = step + GUARD_COOLDOWN;
     peak = eq;
   } else if (dd < GUARD_DD) {
     guardLatched = false;
   }
-  // Loss budget: realized trading losses beyond the budget pause new entries
-  // for a while, then the counter resets (caps the bleed in false regimes).
-  if (LOSS_BUDGET > 0 && realized <= -LOSS_BUDGET * PBTC) {
-    standdownUntil = Math.max(standdownUntil, s + LOSS_COOLDOWN);
+  if (realized <= -LOSS_BUDGET * PBTC) {
+    standdownUntil = Math.max(standdownUntil, step + LOSS_COOLDOWN);
     realized = 0;
   }
 
-  const heldQty = qty.get(a) ?? 0;
-  const r16 = ret(a, R_MID);
-  const r48 = ret(a, R_LONG);
-  const emaV = ema.get(a) ?? lc;
+  const heldQty = qty[asset] ?? 0;
+  const r16 = ret(asset, R_MID);
+  const r48 = ret(asset, R_LONG);
+  const emaV = ema[asset] ?? lc;
+
+  const sellAll = (): Decision => {
+    lastTrailLevel[asset] = (posPeak[asset] ?? lc) - Math.log1p(TRAIL);
+    pending[asset] = { side: "sell", amount: heldQty, t };
+    lastSellStep[asset] = step;
+    delete entryStep[asset];
+    return { action: "sell", pct: 100 };
+  };
 
   if (heldQty > 0) {
-    const pk = posPeak.get(a) ?? lc;
-    if (lc > pk) posPeak.set(a, lc);
-    const shock = o > 0 ? Math.log(k) - Math.log(o) : 0;
-    // Late window: hold through everything — the house liquidates at the
-    // latest close anyway, so an exit here only pays fees and locks in a
-    // dip. The one exception is a latched drawdown-guard liquidation.
-    if (s >= END_NO_EXIT) {
-      if (s < standdownUntil) {
-        pending.set(a, { side: "sell", amount: heldQty, t: tt });
-        lastSellStep.set(a, s);
-        entryStep.delete(a);
-        return { action: "sell", pct: 100 };
-      }
-      return HOLD;
+    if (lc > (posPeak[asset] ?? lc)) posPeak[asset] = lc;
+    const shock = o > 0 ? Math.log(c) - Math.log(o) : 0;
+    const late = step >= END_NO_EXIT;
+
+    // Jendela akhir: hold murni, kecuali guard yang sudah latch.
+    if (late) {
+      if (step < standdownUntil) return sellAll();
+      return { action: "hold" };
     }
-    const trailHit = lc < (posPeak.get(a) ?? lc) - Math.log1p(TRAIL);
-    // H29 (v6): parabolic first-red exit — see the header comment. The watch
-    // is armed by the parabolic context on the step BEFORE the red candle;
-    // it fires when a later close breaks the red candle's close, and a close
-    // above the red candle's high invalidates it.
+
+    const trailHit = lc < (posPeak[asset] ?? lc) - Math.log1p(TRAIL);
+
+    // Shock satu candle dan standdown guard selalu keluar penuh.
+    if (shock < SHOCK || step < standdownUntil) return sellAll();
+
+    // H29 — exit kelelahan parabolik. Konteks dinilai pada langkah SEBELUM
+    // candle berjalan: run hijau berurutan, return 16 langkah, dan rasio
+    // akselerasi (mean return 3 langkah / mean return 10 langkah).
     let paraFire = false;
-    {
-      const hhArr = h;
-      const opArr = opens.get(a) ?? [];
-      if (hhArr.length >= 18 && opArr.length === hhArr.length && o > 0) {
-        const prev = hhArr.length - 2;
-        let run = 0;
-        for (let j = prev; j >= 0 && hhArr[j] > opArr[j]; j--) run++;
-        const r16p = hhArr[prev] - hhArr[prev - 16];
-        let m3 = 0;
-        for (let j = prev - 2; j <= prev; j++) m3 += hhArr[j] - hhArr[j - 1];
-        m3 /= 3;
-        let m10 = 0;
-        for (let j = prev - 9; j <= prev; j++) m10 += hhArr[j] - hhArr[j - 1];
-        m10 /= 10;
-        const acc = m10 > 0 ? m3 / m10 : null;
-        const armed = run >= PARA_RUN && r16p >= PARA_R16 && acc !== null && acc > PARA_ACCEL;
-        if (lc < Math.log(o) && armed) {
-          paraWatch.set(a, { redClose: lc, redHigh: Math.log(hh) });
-        } else {
-          const w = paraWatch.get(a);
-          if (w !== undefined) {
-            if (lc < w.redClose) {
-              paraFire = true;
-              paraWatch.delete(a);
-            } else if (lc > w.redHigh) {
-              paraWatch.delete(a);
-            }
+    const hh = hist[asset];
+    const oo = opens[asset];
+    const hll = hl[asset];
+    if (hh.length >= 18 && oo.length === hh.length && hll.length === hh.length && o > 0) {
+      const prev = hh.length - 2;
+      let run = 0;
+      let k = prev;
+      while (k >= 0 && hh[k] > oo[k]) {
+        run++;
+        k--;
+      }
+      const r16p = hh[prev] - hh[prev - 16];
+      let m3 = 0;
+      for (let i = prev - 2; i <= prev; i++) m3 += hh[i] - hh[i - 1];
+      m3 /= 3;
+      let m10 = 0;
+      for (let i = prev - 9; i <= prev; i++) m10 += hh[i] - hh[i - 1];
+      m10 /= 10;
+      const acc = m10 > 0 ? m3 / m10 : null;
+      const armed = run >= PARA_RUN && r16p >= PARA_R16 && acc !== null && acc > PARA_ACCEL;
+      if (lc < Math.log(o) && armed) {
+        // Candle berjalan merah dalam konteks parabolik: pasang pengawas.
+        paraWatch[asset] = { redClose: lc, redHigh: hll[hll.length - 1][0] };
+      } else {
+        const w = paraWatch[asset];
+        if (w !== undefined) {
+          if (lc < w.redClose) {
+            paraFire = true;
+            delete paraWatch[asset];
+          } else if (lc > w.redHigh) {
+            delete paraWatch[asset];
           }
         }
       }
     }
-    const weak = trailHit || paraFire || shock < SHOCK || s < standdownUntil;
-    if (weak) {
-      pending.set(a, { side: "sell", amount: heldQty, t: tt });
-      lastSellStep.set(a, s);
-      entryStep.delete(a);
-      return { action: "sell", pct: 100 };
-    }
+
+    if (trailHit || paraFire) return sellAll();
+
+    // Piramida: tambah 40% bila tren masih kuat, >= 8 langkah sejak entry,
+    // dan kas masih >= 20% ekuitas.
     if (
       r16 !== null &&
       r16 >= PYRAMID_R_MID &&
-      s - (entryStep.get(a) ?? s) >= PYRAMID_AFTER &&
+      step - (entryStep[asset] ?? step) >= PYRAMID_AFTER &&
       btc >= PYRAMID_MIN_BTC * eq
     ) {
-      let reserved = 0;
-      for (const p of pending.values()) if (p.side === "buy") reserved += p.amount;
-      const freePct = eq > 0 ? Math.max(0, Math.floor(((btc - reserved) / eq) * 100)) : 0;
+      const freePct = eq > 0 ? Math.trunc(((btc - reservedBuys()) / eq) * 100) : 0;
       let pct = Math.min(PYRAMID_PCT, freePct);
       if (pct >= 20) {
         pct = Math.floor(pct / 20) * 20;
-        pending.set(a, { side: "buy", amount: Math.floor((eq * pct) / 100), t: tt });
-        entryStep.set(a, s);
+        pending[asset] = { side: "buy", amount: Math.floor((eq * pct) / 100), t };
+        entryStep[asset] = step;
         return { action: "buy", pct };
       }
     }
-    return HOLD;
+    return { action: "hold" };
   }
 
-  // Entries: only on a confirmed broad multi-hour uptrend.
-  if (s < standdownUntil) return HOLD;
-  if (s >= END_NO_BUY) return HOLD;
-  if (s - (lastSellStep.get(a) ?? -1e9) < COOLDOWN) return HOLD;
-  // Do not buy back the same pullback: re-enter only above the last sell
-  // fill price (plus markup) — the trend must prove itself again.
-  const lsp = lastSellPrice.get(a);
-  if (lsp !== undefined && k <= lsp * (1 + REENTRY_MARKUP)) return HOLD;
-  if (r16 === null || r48 === null) return HOLD;
-  if (r16 < ENTER_R_MID || r48 < ENTER_R_LONG) return HOLD;
+  // --- cabang entry (tidak memegang aset ini) ---
+  if (step < standdownUntil) return { action: "hold" };
+  if (step >= END_NO_BUY) return { action: "hold" };
+  if (step - (lastSellStep[asset] ?? -1e9) < COOLDOWN) return { action: "hold" };
+  const lsp = lastSellPrice[asset];
+  if (lsp !== undefined && c <= lsp * (1 + REENTRY_MARKUP)) return { action: "hold" };
+  if (r16 === null || r48 === null) return { action: "hold" };
+  if (r48 < ENTER_R_LONG) return { action: "hold" };
+  if (r16 < ENTER_R_MID) return { action: "hold" };
   let breadth = 0;
-  for (const [name] of hist) {
-    const r = ret(name, R_LONG);
-    if (r !== null && r >= BREADTH_R_LONG) breadth += 1;
+  for (const a of Object.keys(hist)) {
+    const r = ret(a, R_LONG);
+    if (r !== null && r >= BREADTH_R_LONG) breadth++;
   }
-  if (breadth < BREADTH_MIN) return HOLD;
-  if (lc <= emaV) return HOLD;
-  if ((z.get(a) ?? 0) < ENTER_Z) return HOLD;
-  // Free BTC nets out buys already decided and waiting to fill (they fill at
-  // the next step's opens, in decision order, before this asset's next line).
-  let reserved = 0;
-  for (const p of pending.values()) if (p.side === "buy") reserved += p.amount;
-  const freePct = eq > 0 ? Math.max(0, Math.floor(((btc - reserved) / eq) * 100)) : 0;
+  if (breadth < BREADTH_MIN) return { action: "hold" };
+  if (lc <= emaV) return { action: "hold" };
+  if ((z[asset] ?? 0) < ENTER_Z) return { action: "hold" };
+  const freePct = eq > 0 ? Math.trunc(((btc - reservedBuys()) / eq) * 100) : 0;
   let pct = Math.min(BUY_BASE, freePct);
-  if (pct < 20) return HOLD;
+  if (pct < 20) return { action: "hold" };
   pct = Math.floor(pct / 20) * 20;
-  pending.set(a, { side: "buy", amount: Math.floor((eq * pct) / 100), t: tt });
-  entryStep.set(a, s);
+  pending[asset] = { side: "buy", amount: Math.floor((eq * pct) / 100), t };
+  entryStep[asset] = step;
   return { action: "buy", pct };
 }
 
-async function* stdinLines(): AsyncGenerator<string> {
-  let rest: Buffer = Buffer.alloc(0);
-  for await (const chunk of process.stdin as AsyncIterable<Buffer>) {
-    rest = rest.length === 0 ? chunk : Buffer.concat([rest, chunk]);
-    for (let nl = rest.indexOf(0x0a); nl !== -1; nl = rest.indexOf(0x0a)) {
-      yield rest.subarray(0, nl).toString("utf8");
-      rest = rest.subarray(nl + 1);
-    }
-  }
-  if (rest.length > 0) yield rest.toString("utf8");
-}
-
-for await (const line of stdinLines()) {
-  if (!process.stdout.write(`${JSON.stringify(decide(line))}\n`)) {
-    await new Promise<void>((resolve) => process.stdout.once("drain", resolve));
-  }
-}
+// --- loop protokol: satu objek JSON per baris masuk, satu keputusan keluar ---
+const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
+rl.on("line", (line: string) => {
+  if (!line.trim()) return;
+  const msg = JSON.parse(line);
+  const t = msg.t as number;
+  if (firstT < 0) firstT = t;
+  const step = Math.round((t - firstT) / STEP_MS);
+  const d = decide(step, {
+    asset: msg.asset as string,
+    t,
+    o: Number(msg.open),
+    h: Number(msg.high),
+    l: Number(msg.low),
+    c: Number(msg.close),
+  });
+  process.stdout.write(JSON.stringify(d) + "\n");
+});
