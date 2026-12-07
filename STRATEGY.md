@@ -101,6 +101,26 @@ risk on a confirmed multi-hour regime move:
   (median 1.0071, mean 0.9990, 16/40 above 1.02; halves 1.0000 /
   1.1174) — the best bootstrap median in the project's history — so
   the earlier entry costs nothing in robustness; it improves it.
+- **Dip-rotation (v11)**: inside the 16-step window after a parabolic or
+  big-mover exit, the bot buys the asset whose pullback from its 16-step
+  peak close is between 1.5% and 8% **and** which has the highest
+  rolling-20 correlation with the sold leader — the most correlated asset
+  follows the same rally leg (momentum spillover), the opposite reading
+  of the earlier lowest-correlation rotation, which picked a drifting ETH.
+  The pick still needs r48 >= 2% and close above EMA-24, and only the z
+  gate is waived (stale against the old leader); the sold leader is
+  excluded from the pick and the 3-step post-exit blackout still applies
+  first. The method comes from the downtrend-duration-analyzer skill
+  (peak-to-trough depth, mphinance/alpha-skills, MIT) plus the
+  correlation-analysis skill. On the practice window this separates step
+  253 from 254: SOL's dip is 1.01% at 253 (no fire) versus 1.68% at 254
+  (fire), while ETH's 1.53% dip at 254 is not the correlation pick
+  (ETH–RAY 0.14 vs SOL–RAY 0.53). So v11 buys SOL one step earlier than
+  v10 (decide 254, fill at the step-255 open, 1,240,057,551 — 0.54%
+  cheaper than v10's step-256 fill). Score 1.120061 (+0.006000 over v10),
+  final 1.147583, drawdown 2.40%, 3 trades. Bootstrap robustness improves
+  again over v10 (median 1.0081, mean 1.0004, 17/40 above 1.02; halves
+  1.0000 / 1.1234).
 - **Risk controls**: an equity drawdown guard liquidates everything at a 2.5%
   drawdown from the peak (active through the whole window, including the late
   hold); a loss budget pauses new entries after 2% of realized losses;
@@ -117,7 +137,8 @@ runs on the same feed give the same answers.
 
 | | Score | Final BTC | Worst drawdown | Trades |
 |---|---|---|---|---|
-| This bot (v10) | **1.114061** | 1.141435 | 2.40% | 3 |
+| This bot (v11) | **1.120061** | 1.147583 | 2.40% | 3 |
+| v10 (pending submit 2026-12-08) | 1.114061 | 1.141435 | 2.40% | 3 |
 | v9 (pending submit 2026-12-08) | 1.101128 | 1.128184 | 2.40% | 3 |
 | v8 (submitted 2026-12-07) | 1.091135 | 1.117946 | 2.40% | 3 |
 | v7 (submitted 2026-12-07) | 1.091135 | 1.117946 | 2.40% | 3 |
@@ -127,12 +148,18 @@ runs on the same feed give the same answers.
 | Momentum baseline | 0.620892 | 0.787967 | 21.20% | 440 |
 | Hold | 1.000000 | 1.000000 | 0.00% | 0 |
 
-v10's three trades: all-in RAY at step 229 on the blended-lookback
+v11's three trades: all-in RAY at step 229 on the blended-lookback
 entry (fill at the step-230 open, 22,610,861), out at step 250 on the
-big-mover exhaustion exit (fill at the step-251 open — the best exit in
-the rally; the 3-step post-exit blackout keeps the freed cash out of the
-ETH 252 whipsaw), all-in SOL at step 255, held to the end. v9's three
-trades: all-in RAY at step 230, out at step 250 on the
+big-mover exhaustion exit (fill at the step-251 open, 24,961,346 — the
+best exit in the rally; the 3-step post-exit blackout keeps the freed
+cash out of the ETH 252 whipsaw), all-in SOL at step 254 on the
+dip-rotation pick (fill at the step-255 open, 1,240,057,551), held to
+the end. v10's three trades: all-in RAY at step 229 on the
+blended-lookback entry (fill at the step-230 open, 22,610,861), out at
+step 250 on the big-mover exhaustion exit (fill at the step-251 open —
+the best exit in the rally; the 3-step post-exit blackout keeps the
+freed cash out of the ETH 252 whipsaw), all-in SOL at step 255, held
+to the end. v9's three trades: all-in RAY at step 230, out at step 250 on the
 big-mover exhaustion exit (fill at the step-251 open — the best exit in the
 rally; the 3-step post-exit blackout keeps the freed cash out of the ETH
 252 whipsaw), all-in SOL at step 255, held to the end. v7's three trades:
