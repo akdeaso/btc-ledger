@@ -1,0 +1,63 @@
+# BTC Ledger — trend rider
+
+A causal trading bot for the make.fun bounty **BTC Ledger: Trade 3 Assets,
+Keep the Most BTC**. It starts with 1 BTC of paper money and trades ETH, SOL
+and RAY against BTC on 15-minute candles, scored on final BTC times one minus
+the worst drawdown.
+
+## Strategy
+
+At the 15-minute scale these three BTC-quoted pairs have no causal edge once
+the 0.6% round-trip fee is paid — single-candle returns even mean-revert
+slightly — so the bot sits in BTC (the numeraire) through chop and only takes
+risk on a confirmed multi-hour regime move:
+
+- **Enter** when an asset's 16-step (4h) log return is above +1.2% **and** its
+  48-step (12h) log return is above +2%, the close is above its 24-step EMA,
+  and at least two of the three assets show a 12h return above +1.5%
+  (breadth: a lone asset's 12h spike in chop is usually a top that
+  mean-reverts). It buys 80% of total holdings and pyramids a further 40%
+  while the trend holds.
+- **Ride** with a 1.5% trailing stop from the position's peak, a momentum-fade
+  exit (16-step return below +0.2%), a single-candle shock exit (−1.5%), and
+  an exit when the close falls below its 24-step EMA.
+- **Risk controls**: an equity drawdown guard liquidates everything at a 2.5%
+  drawdown from the peak; a loss budget pauses new entries after 2% of
+  realized losses; re-entries need the price back above the last sell fill
+  plus 1%. No new buys in the last 8 steps.
+
+The bot mirrors the house ledger exactly from its own decisions and the
+observed opens and closes (fills land at the next candle's open, 0.3% fee), so
+sizing uses true total holdings and the guard uses true equity. Every decision
+uses only candles already closed. No randomness, no clock, no network: two
+runs on the same feed give the same answers.
+
+## Local results (kit practice window, 2026-12-01–04)
+
+| | Score | Final BTC | Worst drawdown | Trades |
+|---|---|---|---|---|
+| This bot | **1.049039** | 1.071338 | 2.08% | 8 |
+| Momentum baseline | 0.620892 | 0.787967 | 21.20% | 440 |
+| Hold | 1.000000 | 1.000000 | 0.00% | 0 |
+
+The practice leaderboard's top scores (≈1.43) are oracle schedules fitted to
+the public practice data; they cannot transfer to the final's fresh window.
+This bot is built to generalize instead: it makes no trades at all in the
+practice window's chop halves (score exactly 1.0 there) and only rides the
+genuine multi-hour trend.
+
+## Run it
+
+```sh
+node main.ts
+```
+
+Reads the `agent-fun/btc-ledger/v1` line protocol on stdin (one JSON candle
+per line) and writes one decision per line on stdout. Node 22.18+ runs the
+TypeScript as it is; no dependencies, no build step.
+
+## Grade it locally
+
+```sh
+node cli/makefun.mjs grade-local --kit <kit dir> --bot . --driver process
+```
