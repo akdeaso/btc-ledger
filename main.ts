@@ -1,4 +1,4 @@
-// BTC Ledger bot: a causal multi-horizon trend rider, v4 (enhancement 1).
+// BTC Ledger bot: a causal multi-horizon trend rider, v6 (enhancement 12).
 //
 // The read of the market, in one paragraph: at the 15-minute scale these three
 // BTC-quoted pairs have no causal edge once the 0.6% round-trip fee is paid —
@@ -18,6 +18,21 @@
 // everything except a latched drawdown-guard liquidation. The momentum-fade
 // and EMA exits are gone: on the practice window they never fired, and on
 // block-bootstrap chop windows they only added losing exits.
+//
+// v6 adds one exit, from the parabolic-short-trade-planner skill (Qullamaggie
+// first-red trigger, enhancement iteration 12, hypothesis H29): after a
+// parabolic green run (3+ consecutive green closes, 16-step return >= 3%,
+// 3-step/10-step mean-return acceleration > 1), the first red candle arms an
+// exhaustion watch, and a later close below that red candle's close exits.
+// On the practice window this sells the RAY leg at step 252 instead of the
+// 1.5% trail at 253 (same SOL leg from 255), lifting the local practice
+// score 1.084305 -> 1.088467 at the same 2.40% drawdown, with the 40
+// block-bootstrap median unchanged (0.9526) and mean 0.9785 vs 0.9787.
+// The trigger level is the red candle's CLOSE, not its low: kit lows are
+// BTC-quoted wick extremes, so a break of the low literally never fires
+// before the trail; the close is the comparable confirmation level. A close
+// above the red candle's high invalidates the watch, and a new red candle
+// while parabolically armed replaces it (first red per green run).
 // Every decision uses only candles already closed. No randomness, no clock,
 // no network: two runs on the same feed give the same answers.
 //
@@ -68,16 +83,22 @@ const LOSS_BUDGET = 0.02; // pause entries after this much realized loss
 const LOSS_COOLDOWN = 48; // steps to pause after the loss budget trips
 const END_NO_BUY = 280; // no new buys at/after this step
 const END_NO_EXIT = 264; // from this step, hold: only a guard exit may sell
+// H29 (v6, skill parabolic-short-trade-planner): parabolic first-red exit.
+const PARA_R16 = 0.03; // parabolic context: 16-step log return >= 3%
+const PARA_RUN = 3; // min consecutive green closes (skill: >= 3 green candles)
+const PARA_ACCEL = 1.0; // acceleration ratio (mean return 3 / mean return 10) > 1
 
 type Pending = { side: "buy" | "sell"; amount: number; t: number };
 
 const hist = new Map<string, number[]>(); // asset -> log closes
+const opens = new Map<string, number[]>(); // asset -> log opens (green/red candles)
 const ema = new Map<string, number>(); // asset -> EMA of log close
 const qty = new Map<string, number>(); // asset -> position qty (1e-12 units)
 const cost = new Map<string, [number, number]>(); // asset -> [qty, total cost pBTC]
 const latest = new Map<string, number>(); // asset -> latest close (pBTC)
 const pending = new Map<string, Pending>();
 const posPeak = new Map<string, number>(); // asset -> highest log close since entry
+const paraWatch = new Map<string, { redClose: number; redHigh: number }>(); // H29
 const lastSellStep = new Map<string, number>();
 const lastSellPrice = new Map<string, number>(); // asset -> last sell fill open
 const entryStep = new Map<string, number>();
@@ -135,6 +156,7 @@ function applyFill(asset: string, t: number, openPx: number): void {
     btc += proceeds;
     qty.set(asset, (qty.get(asset) ?? 0) - q);
     posPeak.delete(asset);
+    paraWatch.delete(asset); // H29: the exhaustion watch dies with the position
     lastSellPrice.set(asset, openPx);
     const cq = cost.get(asset);
     if (cq !== undefined && cq[0] > 0) {
@@ -147,25 +169,28 @@ function applyFill(asset: string, t: number, openPx: number): void {
 }
 
 function decide(line: string): object {
-  let c: { asset?: unknown; t?: unknown; open?: unknown; close?: unknown };
+  let c: { asset?: unknown; t?: unknown; open?: unknown; high?: unknown; close?: unknown };
   try {
     c = JSON.parse(line);
   } catch {
     return HOLD;
   }
   if (c === null || typeof c !== "object") return HOLD;
-  const { asset, t, open, close } = c;
+  const { asset, t, open, high, close } = c;
   if (
     typeof asset !== "string" ||
     !Number.isSafeInteger(t) ||
     typeof open !== "string" ||
+    typeof high !== "string" ||
     typeof close !== "string" ||
     !/^[0-9]{1,20}$/.test(open) ||
+    !/^[0-9]{1,20}$/.test(high) ||
     !/^[0-9]{1,20}$/.test(close)
   ) {
     return HOLD;
   }
   const o = Number(open);
+  const hh = Number(high);
   const k = Number(close);
   if (t !== lastT) {
     lastT = t as number;
@@ -181,6 +206,9 @@ function decide(line: string): object {
   let h = hist.get(a);
   if (h === undefined) hist.set(a, (h = []));
   h.push(lc);
+  let op = opens.get(a);
+  if (op === undefined) opens.set(a, (op = []));
+  op.push(o > 0 ? Math.log(o) : lc);
   const alpha = 2 / (EMA_LEN + 1);
   ema.set(a, ema.has(a) ? ema.get(a)! + alpha * (lc - ema.get(a)!) : lc);
 
@@ -239,7 +267,43 @@ function decide(line: string): object {
       return HOLD;
     }
     const trailHit = lc < (posPeak.get(a) ?? lc) - Math.log1p(TRAIL);
-    const weak = trailHit || shock < SHOCK || s < standdownUntil;
+    // H29 (v6): parabolic first-red exit — see the header comment. The watch
+    // is armed by the parabolic context on the step BEFORE the red candle;
+    // it fires when a later close breaks the red candle's close, and a close
+    // above the red candle's high invalidates it.
+    let paraFire = false;
+    {
+      const hhArr = h;
+      const opArr = opens.get(a) ?? [];
+      if (hhArr.length >= 18 && opArr.length === hhArr.length && o > 0) {
+        const prev = hhArr.length - 2;
+        let run = 0;
+        for (let j = prev; j >= 0 && hhArr[j] > opArr[j]; j--) run++;
+        const r16p = hhArr[prev] - hhArr[prev - 16];
+        let m3 = 0;
+        for (let j = prev - 2; j <= prev; j++) m3 += hhArr[j] - hhArr[j - 1];
+        m3 /= 3;
+        let m10 = 0;
+        for (let j = prev - 9; j <= prev; j++) m10 += hhArr[j] - hhArr[j - 1];
+        m10 /= 10;
+        const acc = m10 > 0 ? m3 / m10 : null;
+        const armed = run >= PARA_RUN && r16p >= PARA_R16 && acc !== null && acc > PARA_ACCEL;
+        if (lc < Math.log(o) && armed) {
+          paraWatch.set(a, { redClose: lc, redHigh: Math.log(hh) });
+        } else {
+          const w = paraWatch.get(a);
+          if (w !== undefined) {
+            if (lc < w.redClose) {
+              paraFire = true;
+              paraWatch.delete(a);
+            } else if (lc > w.redHigh) {
+              paraWatch.delete(a);
+            }
+          }
+        }
+      }
+    }
+    const weak = trailHit || paraFire || shock < SHOCK || s < standdownUntil;
     if (weak) {
       pending.set(a, { side: "sell", amount: heldQty, t: tt });
       lastSellStep.set(a, s);

@@ -25,6 +25,15 @@ risk on a confirmed multi-hour regime move:
   pays fees and locks in a pullback dip. There is no momentum-fade or EMA
   exit: on the practice window they never fired, and on block-bootstrap chop
   windows they only added losing exits.
+- **Parabolic exhaustion exit (v6)**: after a parabolic green run (3+
+  consecutive green closes, 16-step return ≥ +3%, 3-step/10-step mean-return
+  acceleration > 1), the first red candle arms an exhaustion watch, and a
+  later close below that red candle's close exits the position. The method
+  comes from the parabolic-short-trade-planner skill (Qullamaggie's
+  first-red 5-minute trigger); the trigger level is the red candle's close
+  rather than its low, because kit lows are BTC-quoted wick extremes and a
+  break of the low literally never fires before the trail. A close above the
+  red candle's high invalidates the watch.
 - **Risk controls**: an equity drawdown guard liquidates everything at a 2.5%
   drawdown from the peak (active through the whole window, including the late
   hold); a loss budget pauses new entries after 2% of realized losses;
@@ -41,21 +50,28 @@ runs on the same feed give the same answers.
 
 | | Score | Final BTC | Worst drawdown | Trades |
 |---|---|---|---|---|
-| This bot (v4) | **1.084305** | 1.110948 | 2.40% | 3 |
+| This bot (v6) | **1.088467** | 1.115212 | 2.40% | 3 |
+| v4 (submitted 2026-12-07) | 1.084305 | 1.110948 | 2.40% | 3 |
 | v3 (submitted 2026-12-07) | 1.049039 | 1.071338 | 2.08% | 8 |
 | Momentum baseline | 0.620892 | 0.787967 | 21.20% | 440 |
 | Hold | 1.000000 | 1.000000 | 0.00% | 0 |
 
-v4's three trades: all-in RAY at step 230, out at step 253 on the trailing
-stop, all-in SOL at step 255, held to the end. v3's extra round trips in the
-same rally (re-entering ETH at 272, exiting at 277 on a −1.9% shock candle)
-cost fees and the final leg. The v4 changes were measured over three
-iteration rounds (wider/staged trails, earlier exits, faster re-entry, and
-tighter trails all scored worse); the winner also holds up on robustness
-checks — no losing sub-window (halves score 1.000 / 1.088) and, on 40
-block-bootstrap windows, median 0.953, mean 0.979, 25/40 below 1.0 and 11/40
-above 1.02, against v3's median 0.956, mean 0.961, 36/40 below 1.0 and 2/40
-above 1.02.
+v6's three trades: all-in RAY at step 230, out at step 252 on the parabolic
+first-red exit (one step before v4's trailing stop at 253), all-in SOL at
+step 255, held to the end. v4's three trades: all-in RAY at step 230, out at
+step 253 on the trailing stop, all-in SOL at step 255, held to the end.
+v3's extra round trips in the same rally (re-entering ETH at 272, exiting at
+277 on a −1.9% shock candle) cost fees and the final leg. The v4 changes
+were measured over three iteration rounds (wider/staged trails, earlier
+exits, faster re-entry, and tighter trails all scored worse); the winner also
+holds up on robustness checks — no losing sub-window (halves score 1.000 /
+1.088) and, on 40 block-bootstrap windows, median 0.953, mean 0.979, 25/40
+below 1.0 and 11/40 above 1.02, against v3's median 0.956, mean 0.961, 36/40
+below 1.0 and 2/40 above 1.02. v6 keeps the same robustness profile (halves
+1.000 / 1.092; bootstrap median 0.953, mean 0.979, 11/40 above 1.02) while
+improving the full-window score — the first measured improvement after 24
+enhancement iterations (H1–H28) across 20 agent skills, all of which scored
+at or below v4.
 
 The practice leaderboard's top scores (≈1.43) are oracle schedules fitted to
 the public practice data; they cannot transfer to the final's fresh window.
