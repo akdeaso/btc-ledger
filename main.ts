@@ -1,18 +1,34 @@
-// BTC Ledger v11 — dip-rotation (H71) over the v10 blended-lookback entry.
+// BTC Ledger v12 — MR probe (H87) over the v11 dip-rotation.
 //
 // A causal trading bot for the make.fun bounty "BTC Ledger: Trade 3 Assets,
 // Keep the Most BTC". It starts with 1 BTC of paper money and trades ETH, SOL
 // and RAY against BTC on 15-minute candles, scored on final BTC times one
 // minus the worst drawdown.
 //
-// Strategy (v10 core + v11 rotation):
+// Strategy (v10 core + v11 rotation + v12 MR probe):
 // - Enter all-in on the first asset that confirms a multi-hour regime move:
 //   16-step log return >= +1.2% and 48-step log return >= +2%, close above
 //   its 24-step EMA, breadth >= 2 assets with 48-step return >= +1.5%, and
 //   z(r16) >= -0.5. The blended-lookback path (v10) replaces the r48/breadth
 //   evidence with the average z-score of momentum over three horizons
 //   (z8/z16/z48, each against its own trailing-48 distribution) >= 2.0,
-//   for the r16 leader only.
+//   for the r16 leader only. The min-z floor (v12, H77) additionally
+//   requires the weakest horizon's z-score to be >= 1.0, so the blend
+//   cannot straddle zero.
+// - Mean-reversion probe (v12, H75/H84/H87): a 20% probe buys when an
+//   asset's z20 (close vs the trailing-20 mean, population SD) drops
+//   below -3.0 while its AR(1) half-life over the trailing 60 log closes
+//   is viable (5-60 steps; beta >= 0 means trending, not mean-reverting,
+//   so no probe). The probe exits when z20 returns to >= 0, when z20
+//   falls to <= -3.0 (reversion failed), after 30 steps, on a shock
+//   candle (-1.5%), or in a guard standdown — including in the late
+//   window. Selling a probe never poisons the main re-entry (H84):
+//   it records neither last_sell_step nor last_trail_level nor
+//   last_sell_price, so the 8-step cooldown and the 1% re-entry markup
+//   that a probe sale used to trigger cannot block or delay the main
+//   entry. The method comes from the mean-reversion skill (agiprolabs,
+//   MIT) and the quantile-regression-for-uncertainty-aware-signals skill
+//   (min-z gate).
 // - Ride with a Minervini bracket (stop 1% below the 20-step contraction
 //   low, target entry + 2R) instead of the 1.5% trail; a single-candle shock
 //   exit (-1.5%) and a 2.5% equity drawdown guard always apply. From step
@@ -52,7 +68,8 @@ const STEP_MS = 15 * 60_000;
 const PBTC = 1e12;
 
 // Resolved configuration: v4 base + v6/v7 parabolic exits + v8 bracket +
-// v9 big-mover exit & blackout + v10 blended entry + v11 dip-rotation.
+// v9 big-mover exit & blackout + v10 blended entry + v11 dip-rotation +
+// v12 MR probe + no-poison re-entry + min-z 1.0.
 // Every other lever from the research history is off.
 const P = {
   ema_len: 24,
@@ -112,7 +129,17 @@ const P = {
   blend_look: 48,
   blend_weights: null as number[] | null,
   blend_z48_min: 0.0,
-  blend_minz: 0.0,
+  blend_minz: 1.0,
+  // v12 (H87): MR probe + no-poison re-entry (H75/H84) + min-z 1.0 (H77)
+  mr_probe: true,
+  mr_z_entry: -3.0,
+  mr_z_exit: 0.0,
+  mr_z_stop: -3.0,
+  mr_max_hold: 30,
+  mr_hl_min: 5,
+  mr_hl_max: 60,
+  mr_pct: 20,
+  mr_no_poison: true,
   // v11 (H71): dip-rotation
   dip_rot: true,
   dip_rot_pct: 0.015,
@@ -159,6 +186,8 @@ interface State {
   sold_step: number;
   stage: Record<string, number>;
   turtle_skip: Record<string, boolean>;
+  mr: Record<string, { step: number }>;
+  mr_nopoison: Record<string, boolean>;
   step: number;
 }
 
@@ -190,6 +219,8 @@ function newState(): State {
     sold_step: -1,
     stage: {},
     turtle_skip: {},
+    mr: {},
+    mr_nopoison: {},
     step: 0,
   };
 }
@@ -229,6 +260,10 @@ function maxKey(obj: Record<string, number>): string | null {
 function applyFill(st: State, asset: string, t: number, openPx: number): void {
   const pend = st.pending[asset];
   if (!pend) return;
+  // H84: the nopoison flag is consumed here — a filling MR-probe sell
+  // does not record last_sell_price (the re-entry markup stays clean).
+  const nopoison = st.mr_nopoison[asset] ?? false;
+  delete st.mr_nopoison[asset];
   const side = pend.side;
   const amount = pend.amount;
   const pt = pend.t;
@@ -257,9 +292,12 @@ function applyFill(st: State, asset: string, t: number, openPx: number): void {
       delete st.pos_peak[asset];
       delete st.stage[asset];
       delete st.bracket[asset];
+      delete st.mr[asset];
       delete st.para_watch[asset];
     }
-    st.last_sell_price[asset] = openPx;
+    // H84: an MR-probe sell does not record last_sell_price (markup
+    // re-entry stays clean); a main-position sell records as usual.
+    if (!nopoison) st.last_sell_price[asset] = openPx;
     const cq = st.cost[asset];
     if (cq && cq[0] > 0) {
       const avg = cq[1] / cq[0];
@@ -293,6 +331,37 @@ function blendZ(st: State, asset: string, look: number, weights: number[] | null
   if (zs === null) return null;
   const w = weights ?? [1 / 3, 1 / 3, 1 / 3];
   return w[0] * zs[0] + w[1] * zs[1] + w[2] * zs[2];
+}
+
+// MR probe (H37/H75): z-score of the log close over a rolling window n
+// (population SD), exactly as in the Python reference.
+function zscore20(h: number[], n: number): number | null {
+  if (h.length < n) return null;
+  const w = h.slice(-n);
+  const mu = w.reduce((s, v) => s + v, 0) / w.length;
+  const sd = (w.reduce((s, v) => s + (v - mu) ** 2, 0) / w.length) ** 0.5;
+  if (sd === 0) return null;
+  return (h[h.length - 1] - mu) / sd;
+}
+
+// MR probe (H37/H75): half-life from the AR(1) regression of log-close
+// changes on levels over the trailing n log closes. -1.0 when beta >= 0
+// (not mean-reverting); null when there is not enough data.
+function halfLife(h: number[], n: number): number | null {
+  if (h.length < n + 1) return null;
+  const x = h.slice(-n - 1, -1);
+  const y: number[] = [];
+  for (let i = h.length - n - 1; i < h.length - 1; i++) y.push(h[i + 1] - h[i]);
+  const mx = x.reduce((s, v) => s + v, 0) / x.length;
+  const my = y.reduce((s, v) => s + v, 0) / y.length;
+  let sxx = 0;
+  for (const v of x) sxx += (v - mx) ** 2;
+  if (sxx === 0) return null;
+  let sxy = 0;
+  for (let i = 0; i < x.length; i++) sxy += (x[i] - mx) * (y[i] - my);
+  const beta = sxy / sxx;
+  if (beta >= 0) return -1.0;
+  return -Math.log(2) / Math.log(1 + beta);
 }
 
 // Dip-rotation (H71): pullback % of the current price from the peak close
@@ -386,6 +455,36 @@ function decide(st: State, step: number, cd: Candle): Decision {
 
   if (heldQty > 0) {
     if (lc > (st.pos_peak[asset] ?? lc)) st.pos_peak[asset] = lc;
+    // MR probe (H37/H75): a probe position is managed ONLY by the
+    // z-score rules (exit when z20 returns to >= 0, stop when z20 <= -3,
+    // time-stop after 30 steps) + shock/guard; trail/fade/EMA/pyramid
+    // do not apply to a probe. Probe exits are allowed in the late
+    // window, so this branch is checked BEFORE the late-hold block.
+    const mrPos = st.mr[asset];
+    if (mrPos !== undefined) {
+      const z20 = zscore20(st.hist[asset] ?? [], 20);
+      const mrFire =
+        (z20 !== null && (z20 >= p.mr_z_exit || z20 <= p.mr_z_stop)) ||
+        step - mrPos.step >= p.mr_max_hold;
+      const mrShock = (o > 0 ? Math.log(c) - Math.log(o) : 0.0) < p.shock;
+      const mrGuard = step < st.standdown_until;
+      if (mrFire || mrShock || mrGuard) {
+        if (p.mr_no_poison) {
+          // H84: a probe sale must not poison the main re-entry —
+          // record neither last_sell_step nor last_trail_level, and
+          // flag the pending sell so applyFill skips last_sell_price.
+          st.mr_nopoison[asset] = true;
+        } else {
+          st.last_trail_level[asset] = (st.pos_peak[asset] ?? lc) - Math.log1p(p.trail);
+          st.last_sell_step[asset] = step;
+        }
+        st.pending[asset] = { side: "sell", amount: heldQty, t };
+        delete st.entry_step[asset];
+        delete st.mr[asset];
+        return { action: "sell", pct: 100 };
+      }
+      return { action: "hold" };
+    }
     const shock = o > 0 ? Math.log(c) - Math.log(o) : 0.0;
     const stage = st.stage[asset] ?? 0;
     const late = p.end_no_exit >= 0 && step >= p.end_no_exit;
@@ -546,12 +645,47 @@ function decide(st: State, step: number, cd: Candle): Decision {
 
   // Blended-lookback entry (v10): average z-score of momentum over three
   // horizons >= 2.0, for the r16 leader only. Replaces the r48/breadth
-  // evidence; the EMA and z gates still apply.
+  // evidence; the EMA and z gates still apply. The min-z floor (v12,
+  // H77): the weakest horizon's z-score must itself be >= 1.0.
   let blendOk = false;
   if (p.blend_entry) {
     const bl = blendZ(st, asset, p.blend_look, p.blend_weights);
     const leader16 = Object.keys(mids).length > 0 && asset === maxKey(mids);
-    blendOk = bl !== null && bl >= p.blend_thr && leader16;
+    let minzOk = true;
+    if (p.blend_minz > 0) {
+      const zsBl = blendZs(st, asset, p.blend_look);
+      minzOk = zsBl !== null && Math.min(...zsBl) >= p.blend_minz;
+    }
+    blendOk = bl !== null && bl >= p.blend_thr && leader16 && minzOk;
+  }
+
+  // MR probe entry (H37/H75): buy a 20% probe when z20 < -3.0 AND the
+  // AR(1) half-life over the trailing 60 log closes is viable (5-60
+  // steps; beta >= 0 means trending, not mean-reverting, so no probe).
+  // An additional path, checked after the shared standdown/blackout/
+  // end_no_buy/cooldown/markup gates and before the main breadth/EMA/z
+  // gates; the main gates are unchanged.
+  if (p.mr_probe) {
+    const h = st.hist[asset] ?? [];
+    const z20 = zscore20(h, 20);
+    if (z20 !== null && z20 < p.mr_z_entry) {
+      const hl = halfLife(h, 60);
+      const mrOk = hl !== null && hl > 0 && p.mr_hl_min <= hl && hl <= p.mr_hl_max;
+      if (mrOk) {
+        const reserved = sumBuyPending(st);
+        const freePct = eq > 0 ? Math.trunc(((st.btc - reserved) / eq) * 100) : 0;
+        let pct = Math.min(p.mr_pct, freePct);
+        if (pct >= 20) {
+          pct = Math.floor(pct / 20) * 20;
+          st.pending[asset] = { side: "buy", amount: Math.floor((eq * pct) / 100), t };
+          st.entry_step[asset] = step;
+          st.mr[asset] = { step };
+          return { action: "buy", pct };
+        }
+        // Probe cannot execute (cash < 20% of equity) -> fall through
+        // to the main gates.
+      }
+    }
   }
 
   if (r48 < p.enter_r_long && !blendOk) return { action: "hold" };

@@ -121,6 +121,31 @@ risk on a confirmed multi-hour regime move:
   final 1.147583, drawdown 2.40%, 3 trades. Bootstrap robustness improves
   again over v10 (median 1.0081, mean 1.0004, 17/40 above 1.02; halves
   1.0000 / 1.1234).
+- **Mean-reversion probe + no-poison re-entry + min-z floor (v12)**:
+  a 20% probe buys when an asset's z20 (close vs the trailing-20 mean,
+  population SD) drops below -3.0 while its AR(1) half-life over the
+  trailing 60 log closes is viable (5-60 steps; beta >= 0 means trending,
+  not mean-reverting, so no probe). The probe exits when z20 returns to
+  >= 0, when z20 falls to <= -3.0, after 30 steps, on a shock candle, or
+  in a guard standdown — including in the late window. Selling a probe
+  never poisons the main re-entry (H84): it records neither the last sell
+  step, nor the last trail level, nor the last sell price, so the 8-step
+  cooldown and the 1% re-entry markup a probe sale used to trigger
+  cannot block or delay the main entry. The probe's own trades were
+  already profitable; the damage was purely the side effect — in the
+  bootstrap windows it blocked a good main entry three times (w2 -3.97%,
+  w32 -3.86%, w8 -1.56%). Removing the poison restores the bootstrap
+  median from the H75 probe's 1.007133 back to v11's 1.008085, and the
+  min-z floor (H77: the weakest blend horizon's z-score must itself be
+  >= 1.0) lifts it further to 1.013576. The method comes from the
+  mean-reversion skill (agiprolabs, MIT) and the
+  quantile-regression-for-uncertainty-aware-signals skill. On the
+  practice window the probe buys RAY 20% at step 61 (fill at the step-62
+  open, 22,045,145) and exits at step 63 on the mean-cross (fill at the
+  step-64 open, 22,337,685); the main trades are v11's exactly. Score
+  1.121674 (+0.001613 over v11), final 1.149235, drawdown 2.40%, 5
+  trades. Bootstrap robustness improves again over v11 (median 1.0136,
+  mean 1.0018, 18/40 above 1.02; halves 1.0008 / 1.1250).
 - **Risk controls**: an equity drawdown guard liquidates everything at a 2.5%
   drawdown from the peak (active through the whole window, including the late
   hold); a loss budget pauses new entries after 2% of realized losses;
@@ -137,7 +162,8 @@ runs on the same feed give the same answers.
 
 | | Score | Final BTC | Worst drawdown | Trades |
 |---|---|---|---|---|
-| This bot (v11) | **1.120061** | 1.147583 | 2.40% | 3 |
+| This bot (v12) | **1.121674** | 1.149235 | 2.40% | 5 |
+| v11 (pending submit 2026-12-08) | 1.120061 | 1.147583 | 2.40% | 3 |
 | v10 (pending submit 2026-12-08) | 1.114061 | 1.141435 | 2.40% | 3 |
 | v9 (pending submit 2026-12-08) | 1.101128 | 1.128184 | 2.40% | 3 |
 | v8 (submitted 2026-12-07) | 1.091135 | 1.117946 | 2.40% | 3 |
@@ -148,7 +174,16 @@ runs on the same feed give the same answers.
 | Momentum baseline | 0.620892 | 0.787967 | 21.20% | 440 |
 | Hold | 1.000000 | 1.000000 | 0.00% | 0 |
 
-v11's three trades: all-in RAY at step 229 on the blended-lookback
+v12's five trades: a 20% RAY probe at step 61 on the mean-reversion
+signal (fill at the step-62 open, 22,045,145), out at step 63 on the
+mean-cross (fill at the step-64 open, 22,337,685), then v11's three
+trades — all-in RAY at step 229 on the blended-lookback entry (fill at
+the step-230 open, 22,610,861), out at step 250 on the big-mover
+exhaustion exit (fill at the step-251 open, 24,961,346 — the best exit
+in the rally; the 3-step post-exit blackout keeps the freed cash out of
+the ETH 252 whipsaw), all-in SOL at step 254 on the dip-rotation pick
+(fill at the step-255 open, 1,240,057,551), held to the end. v11's
+three trades: all-in RAY at step 229 on the blended-lookback
 entry (fill at the step-230 open, 22,610,861), out at step 250 on the
 big-mover exhaustion exit (fill at the step-251 open, 24,961,346 — the
 best exit in the rally; the 3-step post-exit blackout keeps the freed
