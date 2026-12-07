@@ -77,6 +77,29 @@ risk on a confirmed multi-hour regime move:
   step-251 open, 24,961,346 — 0.92% better than v8's step-252 fill) and
   still buys SOL at 255. Bootstrap robustness is inherited from v8
   (median 0.996, 14/40 above 1.02; mean 0.990 vs v8's 0.991, within noise).
+- **Blended-lookback momentum entry (v10)**: the v4 entry's r48/breadth
+  evidence is replaced, for one alternative path, by the average z-score
+  of momentum over three horizons — z8/z16/z48, each against its own
+  trailing-48 distribution of the same-horizon return, current step
+  included (the momentum-strategies skill's "blended lookback"). Entry
+  when the blend is >= 2.0, close above EMA-24, z(r16) >= -0.5, and the
+  asset is the r16 leader (a line-order guard, so an earlier line cannot
+  buy a lagging asset first). This is the first early-entry signal in
+  25 enhancement iterations whose diagnosis actually separates the
+  ignition from the spike cluster: at step 229 RAY's blend is +2.28 —
+  its 48-step return is a 2.4-sigma event against a trailing distribution
+  still low after chop — while at the spike cluster step 120 RAY is only
+  +1.49 and ETH +1.85, because the spike's own run-up had already lifted
+  their trailing baselines. A full scan of steps 40–260 with the
+  r16-leader guard finds 229 RAY as the only pre-230 fire (ETH 130 at
+  +2.25 is blocked by the guard: RAY leads r16 there). The blend entry
+  buys RAY one step earlier than v9 (decide 229, fill at the step-230
+  open, 22,610,861 — 1.17% cheaper than v9's step-231 fill) and the rest
+  of the trade is v9's exactly: sell RAY at 250 on the big-mover exit,
+  buy SOL at 255. Score 1.114061 (+0.012933 over v9), final 1.141435,
+  drawdown 2.40%, 3 trades. Bootstrap robustness is identical to v9
+  (median 0.9960, mean 0.9898, 14/40 above 1.02; halves 1.0000 /
+  1.1044), so the earlier entry costs nothing in robustness.
 - **Risk controls**: an equity drawdown guard liquidates everything at a 2.5%
   drawdown from the peak (active through the whole window, including the late
   hold); a loss budget pauses new entries after 2% of realized losses;
@@ -93,7 +116,8 @@ runs on the same feed give the same answers.
 
 | | Score | Final BTC | Worst drawdown | Trades |
 |---|---|---|---|---|
-| This bot (v9) | **1.101128** | 1.128184 | 2.40% | 3 |
+| This bot (v10) | **1.114061** | 1.141435 | 2.40% | 3 |
+| v9 (pending submit 2026-12-08) | 1.101128 | 1.128184 | 2.40% | 3 |
 | v8 (submitted 2026-12-07) | 1.091135 | 1.117946 | 2.40% | 3 |
 | v7 (submitted 2026-12-07) | 1.091135 | 1.117946 | 2.40% | 3 |
 | v6 (submitted 2026-12-07) | 1.088467 | 1.115212 | 2.40% | 3 |
@@ -102,7 +126,12 @@ runs on the same feed give the same answers.
 | Momentum baseline | 0.620892 | 0.787967 | 21.20% | 440 |
 | Hold | 1.000000 | 1.000000 | 0.00% | 0 |
 
-v9's three trades: all-in RAY at step 230, out at step 250 on the
+v10's three trades: all-in RAY at step 229 on the blended-lookback
+entry (fill at the step-230 open, 22,610,861), out at step 250 on the
+big-mover exhaustion exit (fill at the step-251 open — the best exit in
+the rally; the 3-step post-exit blackout keeps the freed cash out of the
+ETH 252 whipsaw), all-in SOL at step 255, held to the end. v9's three
+trades: all-in RAY at step 230, out at step 250 on the
 big-mover exhaustion exit (fill at the step-251 open — the best exit in the
 rally; the 3-step post-exit blackout keeps the freed cash out of the ETH
 252 whipsaw), all-in SOL at step 255, held to the end. v7's three trades:
