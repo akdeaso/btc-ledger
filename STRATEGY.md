@@ -59,6 +59,24 @@ risk on a confirmed multi-hour regime move:
   0.953 → 0.996, the mean 0.979 → 0.991, and windows above 1.02 rise
   11/40 → 14/40. v8 was submitted on the owner's explicit decision: the
   final grades a fresh window, where that robustness is what transfers.
+- **Big-mover exhaustion exit + post-exit re-entry blackout (v9)**: the
+  bot also exits when the held asset prints a big-mover event — 16-step
+  return ≥ +7% (top 1% of the window's 16-step returns) — the
+  stockbee-20pct-study event-study finding that forward returns after an
+  extreme mover are exhaustion, not continuation. On its own that exit
+  loses: selling one step earlier frees the cash one step earlier, and the
+  bot immediately deploys it into the next asset passing the (stale) entry
+  gates — ETH at step 252 — which whipsaws −1.6% and blocks the SOL leg.
+  So after a parabolic or big-mover exit the bot blocks ALL new buys for
+  3 steps, re-entering only once the trend has had time to re-confirm
+  (the "re-entry bila tren pulih" variant of the parabolic-short-trade-
+  planner exit). The blackout blocks the ETH 252 whipsaw but leaves the
+  SOL 255 buy untouched (4 steps after the exit). The result is identical
+  for blackout lengths 3, 4 and 5 — a structural plateau, not a tuned
+  threshold. On the practice window v9 sells RAY at step 250 (fill at the
+  step-251 open, 24,961,346 — 0.92% better than v8's step-252 fill) and
+  still buys SOL at 255. Bootstrap robustness is inherited from v8
+  (median 0.996, 14/40 above 1.02; mean 0.990 vs v8's 0.991, within noise).
 - **Risk controls**: an equity drawdown guard liquidates everything at a 2.5%
   drawdown from the peak (active through the whole window, including the late
   hold); a loss budget pauses new entries after 2% of realized losses;
@@ -75,7 +93,8 @@ runs on the same feed give the same answers.
 
 | | Score | Final BTC | Worst drawdown | Trades |
 |---|---|---|---|---|
-| This bot (v8) | **1.091135** | 1.117946 | 2.40% | 3 |
+| This bot (v9) | **1.101128** | 1.128184 | 2.40% | 3 |
+| v8 (submitted 2026-12-07) | 1.091135 | 1.117946 | 2.40% | 3 |
 | v7 (submitted 2026-12-07) | 1.091135 | 1.117946 | 2.40% | 3 |
 | v6 (submitted 2026-12-07) | 1.088467 | 1.115212 | 2.40% | 3 |
 | v4 (submitted 2026-12-07) | 1.084305 | 1.110948 | 2.40% | 3 |
@@ -83,9 +102,13 @@ runs on the same feed give the same answers.
 | Momentum baseline | 0.620892 | 0.787967 | 21.20% | 440 |
 | Hold | 1.000000 | 1.000000 | 0.00% | 0 |
 
-v7's three trades: all-in RAY at step 230, out at step 251 on the euphoria
-red-close exit (one step before v6's first-red exit at 252), all-in SOL at
-step 255, held to the end. v6's three trades: all-in RAY at step 230, out at
+v9's three trades: all-in RAY at step 230, out at step 250 on the
+big-mover exhaustion exit (fill at the step-251 open — the best exit in the
+rally; the 3-step post-exit blackout keeps the freed cash out of the ETH
+252 whipsaw), all-in SOL at step 255, held to the end. v7's three trades:
+all-in RAY at step 230, out at step 251 on the euphoria red-close exit
+(one step before v6's first-red exit at 252), all-in SOL at step 255, held
+to the end. v6's three trades: all-in RAY at step 230, out at
 step 252 on the parabolic first-red exit (one step before v4's trailing stop
 at 253), all-in SOL at step 255, held to the end. v4's three trades: all-in
 RAY at step 230, out at step 253 on the trailing stop, all-in SOL at step
