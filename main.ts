@@ -1,4 +1,4 @@
-// BTC Ledger bot: a causal multi-horizon trend rider with a trailing stop.
+// BTC Ledger bot: a causal multi-horizon trend rider, v4 (enhancement 1).
 //
 // The read of the market, in one paragraph: at the 15-minute scale these three
 // BTC-quoted pairs have no causal edge once the 0.6% round-trip fee is paid —
@@ -7,10 +7,17 @@
 // regime move: the 16-step (4h) log return above 1.2%, the 48-step (12h) log
 // return above 2%, the close above its 24-step EMA, and at least two of the
 // three assets showing a 12h return above 1.5% (breadth: a lone asset's 12h
-// spike in chop is usually a top that mean-reverts). It buys 80% of total
-// holdings in the strongest asset, pyramids a further 40% while the trend
-// holds, and rides with a 1.5% trailing stop from the position's peak, a
-// momentum-fade exit, a single-candle shock exit and an equity drawdown guard.
+// spike in chop is usually a top that mean-reverts). It goes all in (100% of
+// total holdings) on the first asset that confirms — the rally leader — and
+// rides with a 1.5% trailing stop from the position's peak and a single-candle
+// shock exit. Two things the v3 bot got wrong on the practice window, fixed
+// here: (1) it split 80/20 across two assets by line order, diluting the
+// leader; (2) it kept exiting in the last stretch of the rally (steps 270,
+// 277), paying fees and locking in pullback dips while the house liquidates
+// anyway at the latest close — so from step 264 on it holds through
+// everything except a latched drawdown-guard liquidation. The momentum-fade
+// and EMA exits are gone: on the practice window they never fired, and on
+// block-bootstrap chop windows they only added losing exits.
 // Every decision uses only candles already closed. No randomness, no clock,
 // no network: two runs on the same feed give the same answers.
 //
@@ -32,9 +39,12 @@ const PBTC = 1e12;
 const HOLD = { action: "hold" } as const;
 
 // Tuned on the kit's practice window (2026-12-01..04) and checked for
-// stability across its halves and against rally-then-crash / time-reversed
-// reconstructions; thresholds are deliberately round and the optimum is flat,
-// because the final window is fresh data and a spiked fit would not survive it.
+// stability across its halves and against 40 block-bootstrap windows;
+// thresholds are deliberately round and the optimum is flat, because the
+// final window is fresh data and a spiked fit would not survive it.
+// v4 changes vs v3 (enhancement iteration 1, measured over 3 rounds):
+// BUY_BASE 80 -> 100 (concentrate in the rally leader); fade/EMA exits
+// removed; END_NO_EXIT 264 with a pure hold in the late window (guard only).
 const EMA_LEN = 24; // trend filter length, steps
 const R_MID = 16; // mid momentum window, steps (4h)
 const R_LONG = 48; // long momentum window, steps (12h)
@@ -43,13 +53,12 @@ const ENTER_R_LONG = 0.02; // min 48-step log return to enter
 const ENTER_Z = -0.5; // min cross-sectional z of the 16-step return
 const BREADTH_R_LONG = 0.015; // min 48-step return for breadth counting
 const BREADTH_MIN = 2; // min assets above it to enter
-const BUY_BASE = 80; // first buy, pct of total holdings
+const BUY_BASE = 100; // first buy, pct of total holdings (all in on the leader)
 const PYRAMID_AFTER = 8; // steps after entry before adding
 const PYRAMID_R_MID = 0.01; // 16-step return still above this to add
 const PYRAMID_PCT = 40; // add-on buy, pct of total holdings
 const PYRAMID_MIN_BTC = 0.2; // min BTC share of equity to allow a pyramid add
 const TRAIL = 0.015; // sell when close falls this far below the position peak
-const EXIT_R_MID = 0.002; // 16-step log return below this -> exit
 const SHOCK = -0.015; // single-candle log drop -> immediate exit
 const GUARD_DD = 0.025; // equity drawdown from peak -> liquidate all
 const GUARD_COOLDOWN = 8; // steps of standdown after a guard liquidation
@@ -58,6 +67,7 @@ const REENTRY_MARKUP = 0.01; // re-buy only above last sell fill price x (1+this
 const LOSS_BUDGET = 0.02; // pause entries after this much realized loss
 const LOSS_COOLDOWN = 48; // steps to pause after the loss budget trips
 const END_NO_BUY = 280; // no new buys at/after this step
+const END_NO_EXIT = 264; // from this step, hold: only a guard exit may sell
 
 type Pending = { side: "buy" | "sell"; amount: number; t: number };
 
@@ -216,9 +226,20 @@ function decide(line: string): object {
     const pk = posPeak.get(a) ?? lc;
     if (lc > pk) posPeak.set(a, lc);
     const shock = o > 0 ? Math.log(k) - Math.log(o) : 0;
+    // Late window: hold through everything — the house liquidates at the
+    // latest close anyway, so an exit here only pays fees and locks in a
+    // dip. The one exception is a latched drawdown-guard liquidation.
+    if (s >= END_NO_EXIT) {
+      if (s < standdownUntil) {
+        pending.set(a, { side: "sell", amount: heldQty, t: tt });
+        lastSellStep.set(a, s);
+        entryStep.delete(a);
+        return { action: "sell", pct: 100 };
+      }
+      return HOLD;
+    }
     const trailHit = lc < (posPeak.get(a) ?? lc) - Math.log1p(TRAIL);
-    const weak =
-      trailHit || (r16 !== null && r16 < EXIT_R_MID) || lc < emaV || shock < SHOCK || s < standdownUntil;
+    const weak = trailHit || shock < SHOCK || s < standdownUntil;
     if (weak) {
       pending.set(a, { side: "sell", amount: heldQty, t: tt });
       lastSellStep.set(a, s);

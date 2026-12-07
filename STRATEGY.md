@@ -16,15 +16,20 @@ risk on a confirmed multi-hour regime move:
   48-step (12h) log return is above +2%, the close is above its 24-step EMA,
   and at least two of the three assets show a 12h return above +1.5%
   (breadth: a lone asset's 12h spike in chop is usually a top that
-  mean-reverts). It buys 80% of total holdings and pyramids a further 40%
-  while the trend holds.
-- **Ride** with a 1.5% trailing stop from the position's peak, a momentum-fade
-  exit (16-step return below +0.2%), a single-candle shock exit (−1.5%), and
-  an exit when the close falls below its 24-step EMA.
+  mean-reverts). It goes all in (100% of total holdings) on the first asset
+  that confirms — the rally leader — rather than splitting across assets.
+- **Ride** with a 1.5% trailing stop from the position's peak and a
+  single-candle shock exit (−1.5%). From step 264 on it holds through
+  everything except a latched drawdown-guard liquidation: the house
+  liquidates at the latest close anyway, so an exit in the last stretch only
+  pays fees and locks in a pullback dip. There is no momentum-fade or EMA
+  exit: on the practice window they never fired, and on block-bootstrap chop
+  windows they only added losing exits.
 - **Risk controls**: an equity drawdown guard liquidates everything at a 2.5%
-  drawdown from the peak; a loss budget pauses new entries after 2% of
-  realized losses; re-entries need the price back above the last sell fill
-  plus 1%. No new buys in the last 8 steps.
+  drawdown from the peak (active through the whole window, including the late
+  hold); a loss budget pauses new entries after 2% of realized losses;
+  re-entries need the price back above the last sell fill plus 1%. No new
+  buys in the last 8 steps.
 
 The bot mirrors the house ledger exactly from its own decisions and the
 observed opens and closes (fills land at the next candle's open, 0.3% fee), so
@@ -36,9 +41,21 @@ runs on the same feed give the same answers.
 
 | | Score | Final BTC | Worst drawdown | Trades |
 |---|---|---|---|---|
-| This bot | **1.049039** | 1.071338 | 2.08% | 8 |
+| This bot (v4) | **1.084305** | 1.110948 | 2.40% | 3 |
+| v3 (submitted 2026-12-07) | 1.049039 | 1.071338 | 2.08% | 8 |
 | Momentum baseline | 0.620892 | 0.787967 | 21.20% | 440 |
 | Hold | 1.000000 | 1.000000 | 0.00% | 0 |
+
+v4's three trades: all-in RAY at step 230, out at step 253 on the trailing
+stop, all-in SOL at step 255, held to the end. v3's extra round trips in the
+same rally (re-entering ETH at 272, exiting at 277 on a −1.9% shock candle)
+cost fees and the final leg. The v4 changes were measured over three
+iteration rounds (wider/staged trails, earlier exits, faster re-entry, and
+tighter trails all scored worse); the winner also holds up on robustness
+checks — no losing sub-window (halves score 1.000 / 1.088) and, on 40
+block-bootstrap windows, median 0.953, mean 0.979, 25/40 below 1.0 and 11/40
+above 1.02, against v3's median 0.956, mean 0.961, 36/40 below 1.0 and 2/40
+above 1.02.
 
 The practice leaderboard's top scores (≈1.43) are oracle schedules fitted to
 the public practice data; they cannot transfer to the final's fresh window.
