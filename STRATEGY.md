@@ -44,6 +44,21 @@ risk on a confirmed multi-hour regime move:
   return +7.41%, acceleration 1.74); the red candles at 232 (+3.50%) and 236
   (+4.94%) fail the threshold, 238/240 (+6.5%) fail on a 1-candle run, and
   the SOL leg never reaches +6% (max +4.09%).
+- **Regime-robust bracket (v8)**: at entry the bot fixes a Minervini
+  bracket off the contraction low of the last 20 candles — stop 1% below
+  that low, target at the entry close + 2R — and the bracket replaces the
+  1.5% trailing stop as the held position's exit level (shock, drawdown
+  guard, late hold and both parabolic exits unchanged). The method stacks
+  the breakout-trade-planner bracket (the robustness winner of the earlier
+  rounds) under the v7 fast exits, per the macro-regime-detector skill's
+  layered-regime view: the bracket is the slow structural layer, the
+  parabolic exits the fast tactical one. On the practice window the
+  bracket never binds before the euphoria exit (RAY stop ≈ −6%, target
+  ≈ +12%; SOL stop ≈ −5.7%, target ≈ +11.3%), so v8's trades and score
+  are v7's exactly — but on 40 block-bootstrap windows the median rises
+  0.953 → 0.996, the mean 0.979 → 0.991, and windows above 1.02 rise
+  11/40 → 14/40. v8 was submitted on the owner's explicit decision: the
+  final grades a fresh window, where that robustness is what transfers.
 - **Risk controls**: an equity drawdown guard liquidates everything at a 2.5%
   drawdown from the peak (active through the whole window, including the late
   hold); a loss budget pauses new entries after 2% of realized losses;
@@ -60,7 +75,8 @@ runs on the same feed give the same answers.
 
 | | Score | Final BTC | Worst drawdown | Trades |
 |---|---|---|---|---|
-| This bot (v7) | **1.091135** | 1.117946 | 2.40% | 3 |
+| This bot (v8) | **1.091135** | 1.117946 | 2.40% | 3 |
+| v7 (submitted 2026-12-07) | 1.091135 | 1.117946 | 2.40% | 3 |
 | v6 (submitted 2026-12-07) | 1.088467 | 1.115212 | 2.40% | 3 |
 | v4 (submitted 2026-12-07) | 1.084305 | 1.110948 | 2.40% | 3 |
 | v3 (submitted 2026-12-07) | 1.049039 | 1.071338 | 2.08% | 8 |
