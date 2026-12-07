@@ -146,6 +146,25 @@ risk on a confirmed multi-hour regime move:
   1.121674 (+0.001613 over v11), final 1.149235, drawdown 2.40%, 5
   trades. Bootstrap robustness improves again over v11 (median 1.0136,
   mean 1.0018, 18/40 above 1.02; halves 1.0008 / 1.1250).
+- **Probe exit on a firm reversion + probe-only throttle (v13, H89/H88)**:
+  the probe exit now requires z20 >= +1.0 instead of >= 0.0 (H89): at
+  step 63 z20 is only +0.32 — a first touch of the mean, a whipsaw — while
+  at step 64 it is +1.81, a firm reversion, so the probe rides one step
+  longer and exits at step 64 (fill at the step-65 open, 22,501,445,
+  +2.07% gross vs +1.33% exiting at 63). And the probe is throttled on
+  its own book (H88): a probe sale still never poisons the main re-entry
+  (H84), but the probe itself may not re-fire within 8 steps of its own
+  last sale, nor at or below its own last sale price + 1% (separate
+  mr_last_sell_step / mr_last_sell_price per asset, checked only on the
+  probe entry path). Re-entry poison is a double-edged sword — it blocks
+  good entries (w2/w32/w8) and bad ones (w5) alike — so the throttle
+  keeps the good half of the no-poison fix while closing the probe
+  re-fires that leaked fees in the bootstrap windows (91/120 re-fires in
+  w5, 269 in w6). On the practice window the probe is unchanged except
+  for the one-step-later exit; the main trades are v12's exactly. Score
+  1.123328 (+0.001654 over v12), final 1.150930, drawdown 2.40%, 5
+  trades. Bootstrap holds the v12 median (1.013576) with a better mean
+  (1.002158 vs 1.001799, 18/40 above 1.02; halves 1.0023 / 1.1267).
 - **Risk controls**: an equity drawdown guard liquidates everything at a 2.5%
   drawdown from the peak (active through the whole window, including the late
   hold); a loss budget pauses new entries after 2% of realized losses;
@@ -162,7 +181,8 @@ runs on the same feed give the same answers.
 
 | | Score | Final BTC | Worst drawdown | Trades |
 |---|---|---|---|---|
-| This bot (v12) | **1.121674** | 1.149235 | 2.40% | 5 |
+| This bot (v13) | **1.123328** | 1.150930 | 2.40% | 5 |
+| v12 (pending submit 2026-12-08) | 1.121674 | 1.149235 | 2.40% | 5 |
 | v11 (pending submit 2026-12-08) | 1.120061 | 1.147583 | 2.40% | 3 |
 | v10 (pending submit 2026-12-08) | 1.114061 | 1.141435 | 2.40% | 3 |
 | v9 (pending submit 2026-12-08) | 1.101128 | 1.128184 | 2.40% | 3 |
@@ -174,15 +194,25 @@ runs on the same feed give the same answers.
 | Momentum baseline | 0.620892 | 0.787967 | 21.20% | 440 |
 | Hold | 1.000000 | 1.000000 | 0.00% | 0 |
 
-v12's five trades: a 20% RAY probe at step 61 on the mean-reversion
-signal (fill at the step-62 open, 22,045,145), out at step 63 on the
-mean-cross (fill at the step-64 open, 22,337,685), then v11's three
-trades — all-in RAY at step 229 on the blended-lookback entry (fill at
-the step-230 open, 22,610,861), out at step 250 on the big-mover
-exhaustion exit (fill at the step-251 open, 24,961,346 — the best exit
-in the rally; the 3-step post-exit blackout keeps the freed cash out of
-the ETH 252 whipsaw), all-in SOL at step 254 on the dip-rotation pick
-(fill at the step-255 open, 1,240,057,551), held to the end. v11's
+v13's five trades: a 20% RAY probe at step 61 on the mean-reversion
+signal (fill at the step-62 open, 22,045,145), out at step 64 on the
+firm-reversion exit (fill at the step-65 open, 22,501,445), then v12's
+three main trades — all-in RAY at step 229 on the blended-lookback
+entry (fill at the step-230 open, 22,610,861), out at step 250 on the
+big-mover exhaustion exit (fill at the step-251 open, 24,961,346 — the
+best exit in the rally; the 3-step post-exit blackout keeps the freed
+cash out of the ETH 252 whipsaw), all-in SOL at step 254 on the
+dip-rotation pick (fill at the step-255 open, 1,240,057,551), held to
+the end. v12's five trades: a 20% RAY probe at step 61 on the
+mean-reversion signal (fill at the step-62 open, 22,045,145), out at
+step 63 on the mean-cross (fill at the step-64 open, 22,337,685), then
+v11's three trades — all-in RAY at step 229 on the blended-lookback
+entry (fill at the step-230 open, 22,610,861), out at step 250 on the
+big-mover exhaustion exit (fill at the step-251 open, 24,961,346 — the
+best exit in the rally; the 3-step post-exit blackout keeps the freed
+cash out of the ETH 252 whipsaw), all-in SOL at step 254 on the
+dip-rotation pick (fill at the step-255 open, 1,240,057,551), held to
+the end. v11's
 three trades: all-in RAY at step 229 on the blended-lookback
 entry (fill at the step-230 open, 22,610,861), out at step 250 on the
 big-mover exhaustion exit (fill at the step-251 open, 24,961,346 — the
