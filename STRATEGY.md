@@ -97,9 +97,10 @@ risk on a confirmed multi-hour regime move:
   open, 22,610,861 — 1.17% cheaper than v9's step-231 fill) and the rest
   of the trade is v9's exactly: sell RAY at 250 on the big-mover exit,
   buy SOL at 255. Score 1.114061 (+0.012933 over v9), final 1.141435,
-  drawdown 2.40%, 3 trades. Bootstrap robustness is identical to v9
-  (median 0.9960, mean 0.9898, 14/40 above 1.02; halves 1.0000 /
-  1.1044), so the earlier entry costs nothing in robustness.
+  drawdown 2.40%, 3 trades. Bootstrap robustness improves over v9
+  (median 1.0071, mean 0.9990, 16/40 above 1.02; halves 1.0000 /
+  1.1174) — the best bootstrap median in the project's history — so
+  the earlier entry costs nothing in robustness; it improves it.
 - **Risk controls**: an equity drawdown guard liquidates everything at a 2.5%
   drawdown from the peak (active through the whole window, including the late
   hold); a loss budget pauses new entries after 2% of realized losses;
