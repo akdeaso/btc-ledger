@@ -47,6 +47,7 @@ const BUY_BASE = 80; // first buy, pct of total holdings
 const PYRAMID_AFTER = 8; // steps after entry before adding
 const PYRAMID_R_MID = 0.01; // 16-step return still above this to add
 const PYRAMID_PCT = 40; // add-on buy, pct of total holdings
+const PYRAMID_MIN_BTC = 0.2; // min BTC share of equity to allow a pyramid add
 const TRAIL = 0.015; // sell when close falls this far below the position peak
 const EXIT_R_MID = 0.002; // 16-step log return below this -> exit
 const SHOCK = -0.015; // single-candle log drop -> immediate exit
@@ -110,7 +111,9 @@ function applyFill(asset: string, t: number, openPx: number): void {
     if (q <= 0) return;
     btc -= spend;
     qty.set(asset, (qty.get(asset) ?? 0) + q);
-    posPeak.set(asset, Math.log(openPx));
+    // Never lower the trailing-stop peak on a later fill (a pyramid buy
+    // filling below the peak would otherwise loosen the stop).
+    posPeak.set(asset, Math.max(posPeak.get(asset) ?? -1e18, Math.log(openPx)));
     const cq = cost.get(asset) ?? [0, 0];
     cq[0] += q;
     cq[1] += spend;
@@ -226,7 +229,7 @@ function decide(line: string): object {
       r16 !== null &&
       r16 >= PYRAMID_R_MID &&
       s - (entryStep.get(a) ?? s) >= PYRAMID_AFTER &&
-      btc > 0.25 * eq
+      btc >= PYRAMID_MIN_BTC * eq
     ) {
       let reserved = 0;
       for (const p of pending.values()) if (p.side === "buy") reserved += p.amount;
