@@ -186,6 +186,27 @@ risk on a confirmed multi-hour regime move:
   with a better mean (1.003252 vs 1.002158, 18/40 above 1.02; halves
   1.0046 / 1.1300) — the third consecutive version to improve both the
   full-window score and the bootstrap mean.
+- **RSI-depth filter on the probe (v15, H123)**: the RSI probe now fires
+  only on DEEP oversold, RSI-14 < 25 instead of < 30 (stacked on the
+  H119 stack: RSI probe + MR precedence). The diagnosis that justifies
+  it: on the 40 bootstrap windows the 15 RSI-probe trades exit ALL via
+  time-stop, and RSI depth separates them sharply — deep (RSI < 25):
+  n=6, mean gross +1.70% per trade, only 1/6 negative; shallow (25-30):
+  n=9, mean gross +0.05%, 8/9 negative (a typical shallow probe, w27
+  SOL 225->232 at RSI 28.0, grosses +0.02% and nets -0.10% after the
+  fee — a probe that only pays the fee). Filtering the shallow probes
+  out lifts the bootstrap mean from H119's -0.000099 to +0.000436 over
+  v14 with the median and >1.02 count unchanged, and it holds on all
+  three seeds (20261207/20261208/20261209) — unlike H115/H119, whose
+  mean is negative on every seed. On the full window the filter costs
+  one winner on paper (SOL 220 at RSI 29.8, gross +1.21%) but the probe
+  re-fires one step later at 221 at RSI < 25 and a lower price, so the
+  full score still rises. Score 1.132214 (+0.005619 over v14), final
+  1.160034, drawdown 2.40%, 9 trades. Bootstrap holds the v14 median
+  (1.013576) with a better mean (1.003688 vs 1.003252, 18/40 above
+  1.02; halves 1.0046 / 1.1356) — the fourth consecutive version to
+  improve both the full-window score and the bootstrap mean, and the
+  first gate-passing win since v14 (H96).
 - **Risk controls**: an equity drawdown guard liquidates everything at a 2.5%
   drawdown from the peak (active through the whole window, including the late
   hold); a loss budget pauses new entries after 2% of realized losses;
@@ -202,7 +223,8 @@ runs on the same feed give the same answers.
 
 | | Score | Final BTC | Worst drawdown | Trades |
 |---|---|---|---|---|
-| This bot (v14) | **1.126595** | 1.154277 | 2.40% | 5 |
+| This bot (v15) | **1.132214** | 1.160034 | 2.40% | 9 |
+| v14 (submitted 2026-12-08) | 1.126595 | 1.154277 | 2.40% | 5 |
 | v13 (submitted 2026-12-08) | 1.123328 | 1.150930 | 2.40% | 5 |
 | v12 (pending submit 2026-12-08) | 1.121674 | 1.149235 | 2.40% | 5 |
 | v11 (pending submit 2026-12-08) | 1.120061 | 1.147583 | 2.40% | 3 |
@@ -216,7 +238,20 @@ runs on the same feed give the same answers.
 | Momentum baseline | 0.620892 | 0.787967 | 21.20% | 440 |
 | Hold | 1.000000 | 1.000000 | 0.00% | 0 |
 
-v14's five trades: a 40% RAY probe at step 61 on the mean-reversion
+v15's nine trades: a 40% RAY probe at step 61 on the mean-reversion
+signal (fill at the step-62 open, 22,045,145), out at step 64 on the
+firm-reversion exit (fill at the step-65 open, 22,501,445), then two
+20% RSI probes at step 221 on deep oversold — SOL (fill at the
+step-222 open, 1,180,182,267) and RAY (fill at the step-222 open,
+22,015,028) — both out at step 228 on the 7-step time-stop (fills at
+the step-229 open, 1,195,110,064 and 22,554,258), then v14's three
+main trades — all-in RAY at step 229 on the blended-lookback entry
+(fill at the step-230 open, 22,610,861), out at step 250 on the
+big-mover exhaustion exit (fill at the step-251 open, 24,961,346 — the
+best exit in the rally; the 3-step post-exit blackout keeps the freed
+cash out of the ETH 252 whipsaw), all-in SOL at step 254 on the
+dip-rotation pick (fill at the step-255 open, 1,240,057,551), held to
+the end. v14's five trades: a 40% RAY probe at step 61 on the mean-reversion
 signal (fill at the step-62 open, 22,045,145), out at step 64 on the
 firm-reversion exit (fill at the step-65 open, 22,501,445), then v13's
 three main trades — all-in RAY at step 229 on the blended-lookback
