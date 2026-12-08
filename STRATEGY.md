@@ -165,6 +165,27 @@ risk on a confirmed multi-hour regime move:
   1.123328 (+0.001654 over v12), final 1.150930, drawdown 2.40%, 5
   trades. Bootstrap holds the v12 median (1.013576) with a better mean
   (1.002158 vs 1.001799, 18/40 above 1.02; halves 1.0023 / 1.1267).
+- **Bigger mean-reversion probe + firmer exit (v14, H96/H94/H95)**: the
+  probe size rises from 20% to 40% of equity (H94) and its exit now
+  requires z20 >= +1.5 instead of +1.0 (H95, stacked on H94 — H95 alone
+  changes nothing on the full window because no probe stop fires there,
+  and H91 had already shown +1.5 costs nothing in robustness). The
+  diagnosis that justifies the bigger probe: on the full window the
+  probe's gross leg grows from +2.0698% at 20% to +4.1396% at 40%
+  (equity +0.2917% → +0.5833% after the 0.3% fee), and on the 40
+  bootstrap windows the 12 probe trades average +0.38% gross per trade
+  (z-exit trades +0.95%, stops -0.50%) with zero overlap between the
+  probe's holding windows and the main entry's holding windows — so the
+  extra size buys pure upside with no quantization cost. A 60% probe
+  was measured dead in diagnosis (fee drag 12 × 0.36% swamps the
+  0.6 × 4.57% gross). On the practice window the probe buys RAY 40% at
+  step 61 (fill at the step-62 open, 22,045,145) and exits at step 64
+  (fill at the step-65 open, 22,501,445); the main trades are v13's
+  exactly. Score 1.126595 (+0.003267 over v13), final 1.154277,
+  drawdown 2.40%, 5 trades. Bootstrap holds the v13 median (1.013576)
+  with a better mean (1.003252 vs 1.002158, 18/40 above 1.02; halves
+  1.0046 / 1.1300) — the third consecutive version to improve both the
+  full-window score and the bootstrap mean.
 - **Risk controls**: an equity drawdown guard liquidates everything at a 2.5%
   drawdown from the peak (active through the whole window, including the late
   hold); a loss budget pauses new entries after 2% of realized losses;
@@ -181,7 +202,8 @@ runs on the same feed give the same answers.
 
 | | Score | Final BTC | Worst drawdown | Trades |
 |---|---|---|---|---|
-| This bot (v13) | **1.123328** | 1.150930 | 2.40% | 5 |
+| This bot (v14) | **1.126595** | 1.154277 | 2.40% | 5 |
+| v13 (submitted 2026-12-08) | 1.123328 | 1.150930 | 2.40% | 5 |
 | v12 (pending submit 2026-12-08) | 1.121674 | 1.149235 | 2.40% | 5 |
 | v11 (pending submit 2026-12-08) | 1.120061 | 1.147583 | 2.40% | 3 |
 | v10 (pending submit 2026-12-08) | 1.114061 | 1.141435 | 2.40% | 3 |
@@ -194,7 +216,16 @@ runs on the same feed give the same answers.
 | Momentum baseline | 0.620892 | 0.787967 | 21.20% | 440 |
 | Hold | 1.000000 | 1.000000 | 0.00% | 0 |
 
-v13's five trades: a 20% RAY probe at step 61 on the mean-reversion
+v14's five trades: a 40% RAY probe at step 61 on the mean-reversion
+signal (fill at the step-62 open, 22,045,145), out at step 64 on the
+firm-reversion exit (fill at the step-65 open, 22,501,445), then v13's
+three main trades — all-in RAY at step 229 on the blended-lookback
+entry (fill at the step-230 open, 22,610,861), out at step 250 on the
+big-mover exhaustion exit (fill at the step-251 open, 24,961,346 — the
+best exit in the rally; the 3-step post-exit blackout keeps the freed
+cash out of the ETH 252 whipsaw), all-in SOL at step 254 on the
+dip-rotation pick (fill at the step-255 open, 1,240,057,551), held to
+the end. v13's five trades: a 20% RAY probe at step 61 on the mean-reversion
 signal (fill at the step-62 open, 22,045,145), out at step 64 on the
 firm-reversion exit (fill at the step-65 open, 22,501,445), then v12's
 three main trades — all-in RAY at step 229 on the blended-lookback

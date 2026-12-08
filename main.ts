@@ -1,71 +1,61 @@
-// BTC Ledger v13 — trend rider + mean-reversion probe (fresh implementation).
+// BTC Ledger v14 — H96 (enhancement iterasi 35, job btc-ledger-enhance-35, 2026-12-08).
 //
-// The bot starts with 1 BTC of paper money and trades ETH, SOL and RAY
-// against BTC on 15-minute candles, scored on final BTC times one minus the
-// worst drawdown. It sits in BTC through chop and only takes risk on a
-// confirmed multi-hour regime move, then rides it with a bracket stop/target
-// and parabolic-exhaustion exits.
+// v13 + ukuran probe mean-reversion 20% -> 40% + exit probe z>=+1.5.
+// Skor lokal (Python strat47, grade 2x deterministik): 1.126595 BTC
+// (eksak 1126594624348 pBTC; final 1154276865019; DD 23982 ppm; 5 trade;
+// fee 15544324889 pBTC), halves 1.0046/1.1300, bootstrap 40x median
+// 1.013576 / mean 1.003252 / >1.02: 18/40 — lolos semua gerbang vs v13
+// (1.123328; median 1.013576; mean 1.002158; >1.02: 18/40).
 //
-// Active logic (v12 base + H88/H89):
-// - Entry (v4): 16-step log return >= +1.2% AND 48-step log return >= +2%,
-//   close above the 24-step EMA, breadth >= 2 assets with 48-step return
-//   >= +1.5%, cross-sectional z of the 16-step return >= -0.5. All in (100%
-//   of total holdings) on the first asset that confirms.
-// - Blended-lookback entry (H65/H70): mean z-score of the 8/16/48-step
-//   momentum >= 2.0, asset the 16-step leader, and the lowest of the three
-//   horizon z-scores >= 1.0. Replaces the r48/breadth evidence.
-// - Dip-rotation (H71): in the 16 steps after a parabolic/mover exit, buy
-//   the asset (other than the sold leader) whose pullback from its 16-step
-//   peak is 1.5%-8%, picked by the highest 20-step correlation with the sold
-//   leader; r48 and breadth still required, z waived.
-// - Ride: Minervini bracket (stop = 20-step contraction low - 1%, target =
-//   entry + 2R) replaces the 1.5% trail; single-candle shock exit (-1.5%);
-//   drawdown guard at 2.5% (8-step standdown); realised-loss budget 2%
-//   (48-step standdown). Pyramid +40% after 8 steps when the 16-step return
-//   is >= +1.0% and free BTC >= 20% of holdings. From step 264 on, hold
-//   through everything except a latched guard liquidation.
-// - Parabolic exhaustion (H29/H30): after a green run >= 3 with 16-step
-//   return >= +3% and 3-step/10-step mean-return acceleration > 1, the first
-//   red candle arms a watch; a close below that red candle's close exits.
-//   In the extreme phase (16-step return >= +6%) the red close itself exits.
-// - Big-mover exit (H32): exit when the 16-step return >= +7%. Parabolic /
-//   mover exits lock cash for 3 steps (post-exit blackout) before any new
-//   entry, and mark the sold leader for dip-rotation.
-// - Mean-reversion probe (H37/H75/H84/H88/H89): buy 20% when the 20-step
-//   z-score < -3.0 and the AR(1) half-life of log close over 60 steps is in
-//   [5, 60]. The probe is managed only by its own rules: exit when z20 >=
-//   +1.0 (H89: a firm reversion, not the first touch of the mean) or
-//   z20 <= -3.0, or after 30 steps, plus the shock/guard exits. A probe sale
-//   never poisons a main re-entry (H84: no cooldown / markup recorded on the
-//   main books), but the probe itself is throttled (H88): a probe may not
-//   re-fire within 8 steps of its own last sale, nor at or below its own
-//   last sale price + 1%.
-// - Re-entry (H2): after a main sale, wait 8 steps and require the close
-//   above the last sale price + 1%. No new buys from step 280 on.
-// - Fills: every order fills at the next candle's open with a 0.3% fee;
-//   the bot tracks its own BTC balance, quantities and average costs exactly
-//   as the replay does (integer floor arithmetic), and sizes buys as a whole
-//   percent (20-100) of total holdings.
+// Diagnosa yang mendasari (diag94.py / diag94b.py, baca dulu bila meragukan
+// angka): probe full-window RAY 61->64 gross +2,0698% — net ekuitas
+// +0,2917% pada ukuran 20% vs +0,5833% pada 40% (fee 2x0,3%), delta
+// +0,2917% -> skor full diprediksi ~1,1266, terukur +0,003267. Di 40
+// window bootstrap: 12 probe trade (gross mean +0,38%/trade), OVERLAP
+// probe-held saat main entry = 0/40 window — biaya kuantisasi entry utama
+// (60% bukan 80%) tidak ada di sampel. Exit probe z>=+1.5 (komponen H91,
+// sudah tervalidasi robustness-only: 7/7 probe trade mencapai +1,5 dengan
+// gross selalu lebih baik, tanpa satu pun window memburuk) menambah mean
+// bootstrap +0,000756 atas H94 (ukuran saja) dan memperbaiki w0/w1/w32.
+// H95 (stop probe -4.0) kalah dari H96 pada mean (+0,000244 vs +0,001094)
+// dan didominasi. Yang mati di diagnosa dan TIDAK dipakai: probe exit
+// trailing-stop 1% (seragam lebih buruk — w32 +1,46%/+2,16% z-exit vs
+// -0,32%/0,00% trail), staged-entry/pyramid buy_base 80 (biaya 40% x leg
+// RAY 230->238 +2,57% = 1,03% ekuitas), cap hl_max 30 (0 trade hl [20,60),
+// no-op), mr_pct 60 (fee drag 12 x 0,36% > gross 0,6 x 4,57%).
 //
-// The protocol (agent-fun/btc-ledger/v1), one JSON object per line each way:
-//   - In: {"asset":"ETH","t":<close ms>,"open":"...","high":"...",
-//     "low":"...","close":"...","volume":"0"} — prices are decimal integer
-//     strings in pBTC per whole unit. One line per asset per 15-minute step,
-//     in the order ETH, SOL, RAY.
-//   - Out: exactly one decision per input line, for that line's asset:
-//     {"action":"hold"} | {"action":"buy","pct":N} | {"action":"sell","pct":N}
-//     (N a whole number 20 to 100). Any other answer counts as a hold.
-//   - Read lines until end of input, then exit.
+// Strategi (v13, diringkas — detail penuh di STRATEGY.md):
+// - Trend rider multi-horizon: entry bila r16 >= 1,2% DAN r48 >= 2% DAN
+//   close > EMA-24 DAN breadth >= 2 (aset r48 >= 1,5%) DAN z cross-sectional
+//   >= -0,5; ATAU jalur blend (rata-rata z8/z16/z48 >= 2,0, pemimpin r16,
+//   min-z horizon >= 1,0); all-in 100% pada leader.
+// - Dip-rotation pasca-exit para/mover: beli aset pullback 1,5-8% dari peak
+//   16 langkah yang korelasi-20-nya TERTINGGI vs leader yang dijual
+//   (spillover momentum), r48 utuh, close > EMA-24, z di-waive.
+// - Probe mean-reversion 40%: beli saat z20 < -3,0 DAN half-life AR(1)
+//   trailing-60 dalam [5, 60]; keluar saat z20 >= +1,5, stop z20 <= -3,0,
+//   atau max-hold 30 langkah. Jual probe TIDAK meracuni re-entry utama
+//   (no-poison), tapi probe sendiri kena cooldown 8 + markup 1% (throttle).
+// - Exit utama: bracket Minervini (stop = contraction-low 20 langkah - 1%,
+//   target = entry + 2R) sebagai trail; exit parabolik (first-red /
+//   red-close ekstrem r16 >= 6%); big-mover exit (r16 >= 7%); shock
+//   -1,5%; guard drawdown 2,5% (standdown 8); blackout 3 langkah pasca
+//   exit para/mover; late window (langkah >= 264) pure-hold kecuali guard.
+// - Fill di open langkah berikut; fee 0,3% per sisi; semua keputusan hanya
+//   memakai candle yang sudah tutup (kausal, deterministik, tanpa random).
 //
-// All decisions use only candles already closed. Deterministic, no
-// randomness. Float math mirrors the reference implementation exactly
-// (IEEE-754 doubles, same operation order), so the same thresholds fire.
+// Protokol (agent-fun/btc-ledger/v1, seperti baseline kit): satu baris JSON
+// per candle masuk, satu keputusan JSON keluar per baris, sebelum baris
+// berikutnya dibaca. Dijalankan grader sebagai `node /bot/main.ts`.
+// Satu file, tanpa import, erasable TypeScript (node 22 menjalankannya
+// apa adanya). Harga dipakai sebagai Number (double IEEE-754, sama seperti
+// float Python yang dipakai strat referensi) untuk semua matematika log;
+// pembagian floor Python `//` atas nilai positif = Math.floor(a / b).
 
-const STEP_MS = 15 * 60_000;
 const PBTC = 1e12;
-const HOLD = { action: 'hold' } as const;
+const STEP_MS = 15 * 60_000;
 
-// --- parameters (active set) ---
+// --- Konfigurasi H96 (v13 + mr_pct 40 + mr_z_exit 1.5) ---
 const EMA_LEN = 24;
 const R_MID = 16;
 const R_LONG = 48;
@@ -74,9 +64,9 @@ const ENTER_R_LONG = 0.02;
 const ENTER_Z = -0.5;
 const BUY_BASE = 100;
 const PYRAMID_AFTER = 8;
-const PYRAMID_R_MID = 0.01;
+const PYRAMID_R_MID = 0.010;
 const PYRAMID_PCT = 40;
-const PYRAMID_MIN_BTC = 0.2;
+const PYRAMID_MIN_BTC = 0.20;
 const TRAIL = 0.015;
 const SHOCK = -0.015;
 const GUARD_DD = 0.025;
@@ -104,31 +94,28 @@ const BLEND_MINZ = 1.0;
 const DIP_ROT_PCT = 0.015;
 const DIP_ROT_MAX = 0.08;
 const DIP_ROT_WIN = 16;
-const CORR_WIN = 20;
 const DIP_LOOKBACK = 16;
+const CORR_WIN = 20;
 const MR_Z_ENTRY = -3.0;
-const MR_Z_EXIT = 1.0;
+const MR_Z_EXIT = 1.5;
 const MR_Z_STOP = -3.0;
 const MR_MAX_HOLD = 30;
 const MR_HL_MIN = 5;
 const MR_HL_MAX = 60;
-const MR_PCT = 20;
+const MR_PCT = 40;
 
-const ASSETS = ['ETH', 'SOL', 'RAY'] as const;
-
+// --- State (cermin new_state() strat referensi; hanya field yang dipakai
+// jalur aktif v14; field inert (pb/accel/scan/cusum/dll) tidak pernah terisi
+// pada konfigurasi ini dan sengaja tidak dibawa) ---
 interface Pending { side: 'buy' | 'sell'; amount: number; t: number }
-interface Bracket { stop: number; target: number }
-
-/** Bot state. Floats (BTC balance, quantities, costs) mirror the replay's
- *  floor arithmetic exactly; log-price histories are IEEE-754 doubles. */
-const S = {
+const st = {
   hist: {} as Record<string, number[]>,
+  hl: {} as Record<string, Array<[number, number]>>,
   opens: {} as Record<string, number[]>,
-  hl: {} as Record<string, [number, number][]>,
   ema: {} as Record<string, number>,
   btc: PBTC,
   qty: {} as Record<string, number>,
-  pending: {} as Record<string, Pending>,
+  pending: {} as Record<string, Pending | undefined>,
   latest: {} as Record<string, number>,
   peak: PBTC,
   standdownUntil: -1,
@@ -140,7 +127,7 @@ const S = {
   entryStep: {} as Record<string, number>,
   posPeak: {} as Record<string, number>,
   lastTrailLevel: {} as Record<string, number>,
-  bracket: {} as Record<string, Bracket>,
+  bracket: {} as Record<string, { stop: number; target: number }>,
   stage: {} as Record<string, number>,
   step: 0,
   mr: {} as Record<string, { step: number }>,
@@ -152,123 +139,90 @@ const S = {
   postExitUntil: -1,
   soldLeader: null as string | null,
   soldStep: -1,
-  // Placeholders for levers that are off in v13 (never populated).
-  pb: {} as Record<string, unknown>,
-  accelProbe: {} as Record<string, unknown>,
-  scanProbe: {} as Record<string, unknown>,
-  partial: {} as Record<string, unknown>,
-  timeStop: {} as Record<string, unknown>,
-  cusum: {} as Record<string, unknown>,
-  turtleSkip: {} as Record<string, unknown>,
-  split: null as unknown,
+  turtleSkip: {} as Record<string, boolean>,
 };
 
-function sumArr(xs: number[]): number {
-  let s = 0;
-  for (const v of xs) s += v;
-  return s;
-}
-
-/** First key with the maximum value (insertion order wins ties). */
-function maxKey(obj: Record<string, number>): string | null {
-  let best: string | null = null;
-  let bv = -Infinity;
-  for (const k of Object.keys(obj)) {
-    if (obj[k] > bv) { bv = obj[k]; best = k; }
-  }
-  return best;
-}
-
-function ret(a: string, n: number): number | null {
-  const h = S.hist[a];
-  if (!h) return null;
-  return h.length > n ? h[h.length - 1] - h[h.length - 1 - n] : null;
-}
-
-function equity(): number {
-  let e = S.btc;
-  for (const a of Object.keys(S.qty)) {
-    const q = S.qty[a];
-    if (q > 0) e += (q * S.latest[a]) / PBTC;
-  }
-  return e;
-}
-
-function reservedBuys(): number {
-  let s = 0;
-  for (const a of Object.keys(S.pending)) {
-    const p = S.pending[a];
-    if (p.side === 'buy') s += p.amount;
-  }
-  return s;
-}
-
-/** z-score of log close over a rolling window of n closes. */
-function zscore20(h: number[], n: number): number | null {
+// z-score log close atas rolling window n (H37; None bila data kurang / sd 0).
+function zscore20(h: number[], n = 20): number | null {
   if (h.length < n) return null;
-  const w = h.slice(h.length - n);
-  const mu = sumArr(w) / w.length;
-  let ss = 0;
-  for (const v of w) ss += (v - mu) * (v - mu);
-  const sd = Math.sqrt(ss / w.length);
+  const w = h.slice(-n);
+  let mu = 0;
+  for (const v of w) mu += v;
+  mu /= w.length;
+  let s = 0;
+  for (const v of w) s += (v - mu) * (v - mu);
+  s /= w.length;
+  const sd = Math.sqrt(s);
   if (sd === 0) return null;
   return (h[h.length - 1] - mu) / sd;
 }
 
-/** AR(1) half-life of log close over a trailing window of n closes;
- *  -1.0 when the AR(1) slope is >= 0 (trending, not mean-reverting). */
-function halfLife(h: number[], n: number): number | null {
+// Half-life AR(1) atas trailing n log close (H37; -1 bila beta >= 0).
+function halfLife(h: number[], n = 60): number | null {
   if (h.length < n + 1) return null;
-  const x = h.slice(h.length - n - 1, h.length - 1);
+  const x = h.slice(-n - 1, -1);
   const y: number[] = [];
   for (let i = h.length - n - 1; i < h.length - 1; i++) y.push(h[i + 1] - h[i]);
-  const mx = sumArr(x) / x.length;
-  const my = sumArr(y) / y.length;
+  let mx = 0;
+  for (const v of x) mx += v;
+  mx /= x.length;
+  let my = 0;
+  for (const v of y) my += v;
+  my /= y.length;
   let sxx = 0;
   for (const v of x) sxx += (v - mx) * (v - mx);
   if (sxx === 0) return null;
-  let beta = 0;
-  for (let i = 0; i < x.length; i++) beta += (x[i] - mx) * (y[i] - my);
-  beta /= sxx;
+  let sxy = 0;
+  for (let i = 0; i < x.length; i++) sxy += (x[i] - mx) * (y[i] - my);
+  const beta = sxy / sxx;
   if (beta >= 0) return -1.0;
   return -Math.log(2) / Math.log(1 + beta);
 }
 
-/** z-scores of the 8/16/48-step momentum, each against its trailing
- *  48-value distribution of the same horizon's returns. */
-function blendZs(asset: string, look: number): number[] | null {
-  const h = S.hist[asset];
-  if (!h || h.length < look + 48) return null;
+// z-score momentum 3 horizon (H65; None bila data kurang dari look+48).
+function blendZs(asset: string, look = 48): number[] | null {
+  const h = st.hist[asset] || [];
+  if (h.length < look + 48) return null;
   const zs: number[] = [];
   for (const n of [8, 16, 48]) {
     const vals: number[] = [];
     for (let k = h.length - look; k < h.length; k++) vals.push(h[k] - h[k - n]);
-    const mu = sumArr(vals) / vals.length;
-    let ss = 0;
-    for (const v of vals) ss += (v - mu) * (v - mu);
-    let sd = Math.sqrt(ss / vals.length);
+    let mu = 0;
+    for (const v of vals) mu += v;
+    mu /= vals.length;
+    let s = 0;
+    for (const v of vals) s += (v - mu) * (v - mu);
+    s /= vals.length;
+    let sd = Math.sqrt(s);
     if (sd === 0) sd = 1e-9;
     zs.push((h[h.length - 1] - h[h.length - 1 - n] - mu) / sd);
   }
   return zs;
 }
 
-/** Pullback of the current close from the peak close of the last
- *  `lookback` closes, as a fraction. */
-function dipPctNow(asset: string, lookback: number): number | null {
-  const h = S.hist[asset];
-  if (!h || h.length < 2) return null;
-  const lb = h.length >= lookback ? h.slice(h.length - lookback) : h;
-  let m = -Infinity;
-  for (const v of lb) if (v > m) m = v;
-  return 1.0 - Math.exp(h[h.length - 1] - m);
+// Rata-rata z blended 3 horizon, bobot sama (H65/H66).
+function blendZ(asset: string, look = 48): number | null {
+  const zs = blendZs(asset, look);
+  if (zs === null) return null;
+  const w = 1 / 3;
+  return w * zs[0] + w * zs[1] + w * zs[2];
 }
 
-/** Rolling Pearson correlation of 1-step log returns of a vs b. */
-function rollCorr20(a: string, b: string, w: number): number | null {
-  const ha = S.hist[a];
-  const hb = S.hist[b];
-  if (!ha || !hb) return null;
+// Pullback % harga sekarang dari peak close lookback langkah (H71).
+function dipPctNow(asset: string, lookback = 16): number | null {
+  const h = st.hist[asset] || [];
+  if (h.length < 2) return null;
+  const lb = h.length >= lookback ? h.slice(-lookback) : h;
+  let mx = -Infinity;
+  for (const v of lb) if (v > mx) mx = v;
+  return 1.0 - Math.exp(h[h.length - 1] - mx);
+}
+
+// Korelasi Pearson rolling atas log-return 1-langkah (H39).
+function rollCorr20(a: string, b: string, w = 20): number | null {
+  const ha = st.hist[a];
+  const hb = st.hist[b];
+  if (ha === undefined || hb === undefined) return null;
   const k = Math.min(ha.length, hb.length) - 1;
   if (k < w) return null;
   const ra: number[] = [];
@@ -278,8 +232,12 @@ function rollCorr20(a: string, b: string, w: number): number | null {
     rb.push(hb[i] - hb[i - 1]);
   }
   const n = ra.length;
-  const mx = sumArr(ra) / n;
-  const my = sumArr(rb) / n;
+  let mx = 0;
+  for (const v of ra) mx += v;
+  mx /= n;
+  let my = 0;
+  for (const v of rb) my += v;
+  my /= n;
   let sxx = 0;
   let syy = 0;
   let sxy = 0;
@@ -292,188 +250,249 @@ function rollCorr20(a: string, b: string, w: number): number | null {
   return sxy / Math.sqrt(sxx * syy);
 }
 
-/** Apply the fill of the order decided on this asset's previous line:
- *  it filled at this candle's open only when this is the very next step. */
+// Total holdings E = saldo BTC + posisi pada close terakhir.
+function equity(): number {
+  let e = st.btc;
+  for (const a of Object.keys(st.qty)) {
+    const q = st.qty[a];
+    if (q > 0) e += (q * st.latest[a]) / PBTC;
+  }
+  return e;
+}
+
+// Jumlah buy yang masih menunggu fill (untuk free_pct).
+function sumBuyPending(): number {
+  let s = 0;
+  for (const a of Object.keys(st.pending)) {
+    const p = st.pending[a];
+    if (p !== undefined && p.side === 'buy') s += p.amount;
+  }
+  return s;
+}
+
+// Terapkan fill order yang diputuskan pada line aset ini di langkah lalu:
+// fill di open candle ini bila t == t_keputusan + 15 mnt; bila aset tak
+// punya candle di langkah berikut, order gugur (tidak ada fill).
 function applyFill(asset: string, t: number, openPx: number): void {
-  const pend = S.pending[asset];
+  const pend = st.pending[asset];
   if (pend === undefined) return;
-  const nopoison = S.mrNopoison[asset] === true;
-  delete S.mrNopoison[asset];
-  const throttlePending = S.mrThrottlePending[asset] === true;
-  delete S.mrThrottlePending[asset];
-  const side = pend.side;
-  const amount = pend.amount;
-  const pt = pend.t;
-  if (t !== pt + STEP_MS) {
-    delete S.pending[asset];
+  const nopoison = st.mrNopoison[asset] === true;
+  delete st.mrNopoison[asset];
+  const throttlePending = st.mrThrottlePending[asset] === true;
+  delete st.mrThrottlePending[asset];
+  if (t !== pend.t + STEP_MS) {
+    delete st.pending[asset];
     return;
   }
-  delete S.pending[asset];
-  if (side === 'buy') {
-    const spend = amount;
+  delete st.pending[asset];
+  if (pend.side === 'buy') {
+    const spend = pend.amount;
     const q = Math.floor((Math.floor((spend * 9970) / 10000) * PBTC) / openPx);
     if (q <= 0) return;
-    S.btc -= spend;
-    S.qty[asset] = (S.qty[asset] ?? 0) + q;
+    st.btc -= spend;
+    st.qty[asset] = (st.qty[asset] || 0) + q;
+    const prev = st.posPeak[asset];
     const lp = Math.log(openPx);
-    S.posPeak[asset] = Math.max(S.posPeak[asset] ?? -1e18, lp);
-    let cq = S.cost[asset];
+    st.posPeak[asset] = prev === undefined ? lp : Math.max(prev, lp);
+    let cq = st.cost[asset];
     if (cq === undefined) {
       cq = [0, 0];
-      S.cost[asset] = cq;
+      st.cost[asset] = cq;
     }
     cq[0] += q;
     cq[1] += spend;
   } else {
-    const q = amount;
+    const q = pend.amount;
     const gross = Math.floor((q * openPx) / PBTC);
     const proceeds = Math.floor((gross * 9970) / 10000);
-    S.btc += proceeds;
-    S.qty[asset] = (S.qty[asset] ?? 0) - q;
-    if (S.qty[asset] <= 0) {
-      delete S.posPeak[asset];
-      delete S.stage[asset];
-      delete S.bracket[asset];
-      delete S.partial[asset];
-      delete S.accelProbe[asset];
-      delete S.scanProbe[asset];
-      delete S.cusum[asset];
-      delete S.timeStop[asset];
-      delete S.pb[asset];
-      delete S.mr[asset];
-      delete S.paraWatch[asset];
+    st.btc += proceeds;
+    st.qty[asset] = (st.qty[asset] || 0) - q;
+    if (st.qty[asset] <= 0) {
+      delete st.posPeak[asset];
+      delete st.stage[asset];
+      delete st.bracket[asset];
+      delete st.mr[asset];
+      delete st.paraWatch[asset];
     }
-    // A probe sale never poisons a main re-entry (H84); it only records
-    // its own price on the probe's separate book (H88 throttle).
-    if (!nopoison) S.lastSellPrice[asset] = openPx;
-    if (throttlePending) S.mrLastSellPrice[asset] = openPx;
-    const cq = S.cost[asset];
+    if (!nopoison) st.lastSellPrice[asset] = openPx;
+    if (throttlePending) st.mrLastSellPrice[asset] = openPx;
+    const cq = st.cost[asset];
     if (cq !== undefined && cq[0] > 0) {
       const avg = cq[1] / cq[0];
       const pnl = proceeds - q * avg;
-      S.realized += pnl;
+      st.realized += pnl;
       cq[0] -= q;
       cq[1] -= q * avg;
+      if (st.qty[asset] <= 0 && pnl > 0) st.turtleSkip[asset] = true;
     }
   }
 }
 
-function decide(step: number, asset: string, t: number, o: number, hi: number, lo: number, c: number): object {
-  S.step = step;
-  applyFill(asset, t, o);
-  S.latest[asset] = c;
-  const lc = Math.log(c);
-  const hist = (S.hist[asset] ??= []);
-  hist.push(lc);
-  (S.opens[asset] ??= []).push(o > 0 ? Math.log(o) : lc);
-  (S.hl[asset] ??= []).push([Math.log(hi), Math.log(lo)]);
-  const a1 = 2.0 / (EMA_LEN + 1);
-  S.ema[asset] = asset in S.ema ? S.ema[asset] + a1 * (lc - S.ema[asset]) : lc;
+// --- Keputusan per baris candle ---
+let lastT: number | null = null;
+let step = 0;
 
-  // Cross-sectional 16-step returns and their z-scores (line-order lag:
-  // assets not yet processed this step still show their previous close).
+function decide(line: string): { action: string; pct?: number } {
+  let c: { asset?: unknown; t?: unknown; open?: unknown; high?: unknown; low?: unknown; close?: unknown };
+  try {
+    c = JSON.parse(line);
+  } catch {
+    return { action: 'hold' };
+  }
+  if (c === null || typeof c !== 'object') return { action: 'hold' };
+  const asset = c.asset;
+  const t = c.t;
+  const o = c.open;
+  const hh = c.high;
+  const ll = c.low;
+  const cl = c.close;
+  const u64 = (v: unknown): v is string => typeof v === 'string' && /^[0-9]{1,20}$/.test(v);
+  if (typeof asset !== 'string' || !Number.isSafeInteger(t) || !u64(o) || !u64(hh) || !u64(ll) || !u64(cl)) return { action: 'hold' };
+  const tt = t as number;
+  if (lastT === null) {
+    lastT = tt;
+  } else if (tt !== lastT) {
+    step++;
+    lastT = tt;
+  }
+  const op = Number(o);
+  const hp = Number(hh);
+  const lp = Number(ll);
+  const cp = Number(cl);
+  st.step = step;
+  applyFill(asset, tt, op);
+  st.latest[asset] = cp;
+  const lc = Math.log(cp);
+  let hist = st.hist[asset];
+  if (hist === undefined) {
+    hist = [];
+    st.hist[asset] = hist;
+  }
+  hist.push(lc);
+  let opens = st.opens[asset];
+  if (opens === undefined) {
+    opens = [];
+    st.opens[asset] = opens;
+  }
+  opens.push(Math.log(op));
+  let hls = st.hl[asset];
+  if (hls === undefined) {
+    hls = [];
+    st.hl[asset] = hls;
+  }
+  hls.push([Math.log(hp), Math.log(lp)]);
+  const a1 = 2.0 / (EMA_LEN + 1);
+  if (st.ema[asset] === undefined) st.ema[asset] = lc;
+  else st.ema[asset] = st.ema[asset] + a1 * (lc - st.ema[asset]);
+
+  const ret = (a: string, n: number): number | null => {
+    const h = st.hist[a];
+    if (h === undefined) return null;
+    return h.length > n ? h[h.length - 1] - h[h.length - 1 - n] : null;
+  };
   const mids: Record<string, number> = {};
-  for (const a of Object.keys(S.hist)) {
+  for (const a of Object.keys(st.hist)) {
     const r = ret(a, R_MID);
     if (r !== null) mids[a] = r;
   }
   const z: Record<string, number> = {};
   const mvals = Object.values(mids);
   if (mvals.length >= 2) {
-    const mu = sumArr(mvals) / mvals.length;
-    let ss = 0;
-    for (const v of mvals) ss += (v - mu) * (v - mu);
-    let sd = Math.sqrt(ss / mvals.length);
-    if (sd === 0) sd = 1e-9;
+    let mu = 0;
+    for (const v of mvals) mu += v;
+    mu /= mvals.length;
+    let s = 0;
+    for (const v of mvals) s += (v - mu) * (v - mu);
+    s /= mvals.length;
+    const sd = Math.sqrt(s) || 1e-9;
     for (const a of Object.keys(mids)) z[a] = (mids[a] - mu) / sd;
   }
 
   const eq = equity();
-  if (eq > S.peak) S.peak = eq;
-  const dd = S.peak > 0 ? (S.peak - eq) / S.peak : 0;
-  if (dd >= GUARD_DD && !S.guardLatched) {
-    S.guardLatched = true;
-    S.standdownUntil = step + GUARD_COOLDOWN;
-    S.peak = eq;
+  if (eq > st.peak) st.peak = eq;
+  const dd = st.peak > 0 ? (st.peak - eq) / st.peak : 0.0;
+  if (dd >= GUARD_DD && !st.guardLatched) {
+    st.guardLatched = true;
+    st.standdownUntil = step + GUARD_COOLDOWN;
+    st.peak = eq;
   } else if (dd < GUARD_DD) {
-    S.guardLatched = false;
+    st.guardLatched = false;
   }
-  if (LOSS_BUDGET > 0 && S.realized <= -LOSS_BUDGET * PBTC) {
-    S.standdownUntil = Math.max(S.standdownUntil, step + LOSS_COOLDOWN);
-    S.realized = 0;
+  if (LOSS_BUDGET > 0 && st.realized <= -LOSS_BUDGET * PBTC) {
+    st.standdownUntil = Math.max(st.standdownUntil, step + LOSS_COOLDOWN);
+    st.realized = 0.0;
   }
 
-  const heldQty = S.qty[asset] ?? 0;
+  const heldQty = st.qty[asset] || 0;
   const r16 = ret(asset, R_MID);
   const r48 = ret(asset, R_LONG);
-  const ema = S.ema[asset] ?? lc;
+  const ema = st.ema[asset] === undefined ? lc : st.ema[asset];
 
   if (heldQty > 0) {
-    if (lc > (S.posPeak[asset] ?? lc)) S.posPeak[asset] = lc;
-    // --- MR probe: managed only by its own z rules + shock/guard ---
-    const mr = S.mr[asset];
+    const pp = st.posPeak[asset];
+    if (lc > (pp === undefined ? lc : pp)) st.posPeak[asset] = lc;
+    // Posisi probe MR (H37/H75/H88/H89/H96): dikelola HANYA oleh aturan
+    // z-score + shock/guard; trail/bracket/pyramid tidak berlaku. Exit
+    // probe diizinkan di late window.
+    const mr = st.mr[asset];
     if (mr !== undefined) {
-      const z20 = zscore20(S.hist[asset], 20);
-      const mrFire =
-        (z20 !== null && (z20 >= MR_Z_EXIT || z20 <= MR_Z_STOP)) ||
-        step - mr.step >= MR_MAX_HOLD;
-      const mrShock = (o > 0 ? Math.log(c) - Math.log(o) : 0) < SHOCK;
-      const mrGuard = step < S.standdownUntil;
+      const z20 = zscore20(st.hist[asset] || [], 20);
+      const mrFire = (z20 !== null && (z20 >= MR_Z_EXIT || z20 <= MR_Z_STOP)) || step - mr.step >= MR_MAX_HOLD;
+      const mrShock = (op > 0 ? Math.log(cp) - Math.log(op) : 0.0) < SHOCK;
+      const mrGuard = step < st.standdownUntil;
       if (mrFire || mrShock || mrGuard) {
-        // H84: this sale must not poison a main re-entry; H88: the probe
-        // itself stays throttled on its own book.
-        S.mrNopoison[asset] = true;
-        S.mrLastSellStep[asset] = step;
-        S.mrThrottlePending[asset] = true;
-        S.pending[asset] = { side: 'sell', amount: heldQty, t };
-        delete S.entryStep[asset];
-        delete S.mr[asset];
+        // H84 no-poison: jual probe tak meracuni re-entry utama; H88:
+        // probe sendiri tetap kena throttle (buku probe terpisah).
+        st.mrNopoison[asset] = true;
+        st.mrLastSellStep[asset] = step;
+        st.mrThrottlePending[asset] = true;
+        st.pending[asset] = { side: 'sell', amount: heldQty, t: tt };
+        delete st.entryStep[asset];
+        delete st.mr[asset];
         return { action: 'sell', pct: 100 };
       }
-      return HOLD;
+      return { action: 'hold' };
     }
-    const shock = o > 0 ? Math.log(c) - Math.log(o) : 0;
-    const stage = S.stage[asset] ?? 0;
-    const late = step >= END_NO_EXIT;
-    // Late window: pure hold, except a latched guard liquidation.
+    const shock = op > 0 ? Math.log(cp) - Math.log(op) : 0.0;
+    const stage = st.stage[asset] || 0;
+    const late = END_NO_EXIT >= 0 && step >= END_NO_EXIT;
     if (late) {
-      if (step < S.standdownUntil) {
-        S.pending[asset] = { side: 'sell', amount: heldQty, t };
-        S.lastSellStep[asset] = step;
-        delete S.entryStep[asset];
+      // Late window: pure hold; guard yang latch tetap melikuidasi.
+      if (step < st.standdownUntil) {
+        st.pending[asset] = { side: 'sell', amount: heldQty, t: tt };
+        st.lastSellStep[asset] = step;
+        delete st.entryStep[asset];
         return { action: 'sell', pct: 100 };
       }
-      return HOLD;
+      return { action: 'hold' };
     }
-    // Bracket replaces the fixed trail while a bracket is set.
-    let trailHit: boolean;
-    if (asset in S.bracket) {
-      const br = S.bracket[asset];
-      trailHit = lc < br.stop || lc >= br.target;
-    } else {
-      trailHit = lc < (S.posPeak[asset] ?? lc) - Math.log1p(TRAIL);
-    }
-    // Shock and guard-standdown always exit in full (pre-late-window).
-    if (shock < SHOCK || step < S.standdownUntil) {
-      S.lastTrailLevel[asset] = (S.posPeak[asset] ?? lc) - Math.log1p(TRAIL);
-      S.pending[asset] = { side: 'sell', amount: heldQty, t };
-      S.lastSellStep[asset] = step;
-      delete S.entryStep[asset];
+    // Trail 1,5% digantikan bracket Minervini (H19) sebagai exit utama.
+    let trailHit = lc < (st.posPeak[asset] === undefined ? lc : st.posPeak[asset]) - Math.log1p(TRAIL);
+    const br = st.bracket[asset];
+    if (br !== undefined) trailHit = lc < br.stop || lc >= br.target;
+    // Shock dan guard-standdown selalu exit (pre-late-window).
+    if ((shock < SHOCK) || step < st.standdownUntil) {
+      st.lastTrailLevel[asset] = (st.posPeak[asset] === undefined ? lc : st.posPeak[asset]) - Math.log1p(TRAIL);
+      st.pending[asset] = { side: 'sell', amount: heldQty, t: tt };
+      st.lastSellStep[asset] = step;
+      delete st.entryStep[asset];
       return { action: 'sell', pct: 100 };
     }
-    // --- Parabolic exhaustion (H29/H30) ---
+    // Exit parabolik H29/H30: candle merah pertama setelah run hijau
+    // parabolik, lalu close berikut menembus close candle merah itu; di
+    // fase Euphoria (r16 >= 6%) red close itu sendiri adalah exit.
     let paraFire = false;
     {
-      const h = S.hist[asset];
-      const op = S.opens[asset];
-      const hl = S.hl[asset];
-      if (h.length >= 18 && op.length === h.length && hl.length === h.length && o > 0) {
+      const h = st.hist[asset] || [];
+      const opArr = st.opens[asset] || [];
+      const hlArr = st.hl[asset] || [];
+      if (h.length >= 18 && opArr.length === h.length && hlArr.length === h.length && op > 0) {
         const prev = h.length - 2;
         let run = 0;
         let k = prev;
-        while (k >= 0 && h[k] > op[k]) {
-          run += 1;
-          k -= 1;
+        while (k >= 0 && h[k] > opArr[k]) {
+          run++;
+          k--;
         }
         const r16p = h[prev] - h[prev - 16];
         let m3 = 0;
@@ -484,179 +503,183 @@ function decide(step: number, asset: string, t: number, o: number, hi: number, l
         m10 /= 10;
         const acc = m10 > 0 ? m3 / m10 : null;
         const armed = run >= PARA_RUN && r16p >= PARA_R16 && acc !== null && acc > PARA_ACCEL;
-        if (lc < Math.log(o) && armed) {
-          // Extreme phase: the red close itself is the exit.
-          if (r16p >= PARA_EXTREME_R16) {
-            paraFire = true;
-          } else {
-            S.paraWatch[asset] = { redClose: lc, redHigh: hl[hl.length - 1][0] };
-          }
+        if (lc < Math.log(op) && armed) {
+          if (r16p >= PARA_EXTREME_R16) paraFire = true;
+          else st.paraWatch[asset] = { redClose: lc, redHigh: hlArr[hlArr.length - 1][0] };
         } else {
-          const w = S.paraWatch[asset];
+          const w = st.paraWatch[asset];
           if (w !== undefined) {
             if (lc < w.redClose) {
               paraFire = true;
-              delete S.paraWatch[asset];
+              delete st.paraWatch[asset];
             } else if (lc > w.redHigh) {
-              delete S.paraWatch[asset];
+              delete st.paraWatch[asset];
             }
           }
         }
       }
     }
-    // --- Big-mover exhaustion (H32) ---
+    // Big-mover exhaustion H32: r16 >= 7% (top-1% distribusi) = kelelahan.
     const moverFire = r16 !== null && r16 >= MOVER_R16;
     if (trailHit || paraFire || moverFire) {
-      // Top signals mark the sold leader (dip-rotation reference) and lock
-      // cash for the post-exit blackout.
       if (paraFire || moverFire) {
-        S.soldLeader = asset;
-        S.soldStep = step;
-        S.postExitUntil = step + POST_EXIT_N;
+        st.soldLeader = asset;
+        st.soldStep = step;
       }
-      S.lastTrailLevel[asset] = (S.posPeak[asset] ?? lc) - Math.log1p(TRAIL);
-      S.pending[asset] = { side: 'sell', amount: heldQty, t };
-      S.lastSellStep[asset] = step;
-      delete S.entryStep[asset];
+      if (paraFire || moverFire) st.postExitUntil = step + POST_EXIT_N;
+      st.lastTrailLevel[asset] = (st.posPeak[asset] === undefined ? lc : st.posPeak[asset]) - Math.log1p(TRAIL);
+      st.pending[asset] = { side: 'sell', amount: heldQty, t: tt };
+      st.lastSellStep[asset] = step;
+      delete st.entryStep[asset];
       return { action: 'sell', pct: 100 };
     }
-    // --- Pyramid: +40% after 8 steps on a >= +1.0% 16-step return ---
-    if (
-      stage === 0 &&
-      r16 !== null &&
-      r16 >= PYRAMID_R_MID &&
-      step - (S.entryStep[asset] ?? step) >= PYRAMID_AFTER &&
-      S.btc >= PYRAMID_MIN_BTC * eq
-    ) {
-      const reserved = reservedBuys();
-      const freePct = eq > 0 ? Math.trunc(((S.btc - reserved) / eq) * 100) : 0;
+    // Pyramid: tambah posisi bila tren berlanjut dan ada kas bebas
+    // (di window penuh tak pernah fire: entry utama all-in 100%).
+    if (stage === 0 && r16 !== null && r16 >= PYRAMID_R_MID &&
+        step - (st.entryStep[asset] === undefined ? step : st.entryStep[asset]) >= PYRAMID_AFTER &&
+        st.btc >= PYRAMID_MIN_BTC * eq) {
+      const reserved = sumBuyPending();
+      const freePct = eq > 0 ? Math.trunc(((st.btc - reserved) / eq) * 100) : 0;
       let pct = Math.min(PYRAMID_PCT, freePct);
       if (pct >= 20) {
         pct = Math.floor(pct / 20) * 20;
-        S.pending[asset] = { side: 'buy', amount: Math.floor((eq * pct) / 100), t };
-        S.entryStep[asset] = step;
+        st.pending[asset] = { side: 'buy', amount: Math.floor((eq * pct) / 100), t: tt };
+        st.entryStep[asset] = step;
         return { action: 'buy', pct };
       }
     }
-    return HOLD;
+    return { action: 'hold' };
   }
 
-  // --- Not holding this asset: entries ---
-  if (Object.values(S.stage).some((v) => v === 1)) return HOLD;
-  if (step < S.standdownUntil) return HOLD;
-  if (step < S.postExitUntil) return HOLD;
-  if (step >= END_NO_BUY) return HOLD;
-  if (step - (S.lastSellStep[asset] ?? -1e9) < COOLDOWN) return HOLD;
-  const lsp = S.lastSellPrice[asset];
-  if (lsp !== undefined && c <= lsp * (1.0 + REENTRY_MARKUP)) return HOLD;
-  if (r16 === null || r48 === null) return HOLD;
+  // ---- Tidak memegang aset ini: jalur entry ----
+  if (step < st.standdownUntil) return { action: 'hold' };
+  if (step < st.postExitUntil) return { action: 'hold' };
+  if (step >= END_NO_BUY) return { action: 'hold' };
+  if (step - (st.lastSellStep[asset] === undefined ? -1e9 : st.lastSellStep[asset]) < COOLDOWN) return { action: 'hold' };
+  const lsp = st.lastSellPrice[asset];
+  if (lsp !== undefined && cp <= lsp * (1.0 + REENTRY_MARKUP)) return { action: 'hold' };
+  if (r16 === null || r48 === null) return { action: 'hold' };
 
-  // --- Dip-rotation (H71): waives r16 and z, never r48/breadth ---
+  // Dip-rotation H71: di jendela rotasi pasca-exit para/mover, beli aset
+  // yang pullback-nya 1,5-8% dari peak 16 langkah DAN korelasi-20-nya
+  // TERTINGGI vs leader yang dijual; r48 dan EMA tidak di-waive, z di-waive.
   let dipRotOk = false;
   {
-    const sl = S.soldLeader;
-    if (sl !== null && asset !== sl && step - S.soldStep <= DIP_ROT_WIN) {
+    const sl = st.soldLeader;
+    if (sl !== null && asset !== sl && step - st.soldStep <= DIP_ROT_WIN) {
       const dip = dipPctNow(asset, DIP_LOOKBACK);
       if (dip !== null && dip >= DIP_ROT_PCT && dip <= DIP_ROT_MAX && lc > ema) {
         const corrs: Record<string, number> = {};
-        for (const a of ASSETS) {
+        for (const a of ['ETH', 'SOL', 'RAY']) {
           if (a === sl) continue;
           const cc = rollCorr20(a, sl, CORR_WIN);
           if (cc !== null) corrs[a] = cc;
         }
-        if (Object.keys(corrs).length > 0 && asset === maxKey(corrs)) dipRotOk = true;
+        const keys = Object.keys(corrs);
+        if (keys.length > 0) {
+          let best = keys[0];
+          for (const kk of keys) if (corrs[kk] > corrs[best]) best = kk;
+          if (asset === best) dipRotOk = true;
+        }
       }
     }
   }
 
-  // --- Blended-lookback entry (H65/H70) ---
-  let blendOk = false;
-  {
-    const zs = blendZs(asset, BLEND_LOOK);
-    if (zs !== null) {
-      const w = 1 / 3;
-      let bl = 0;
-      for (let i = 0; i < 3; i++) bl += w * zs[i];
-      const leader16 = Object.keys(mids).length > 0 && asset === maxKey(mids);
-      const minzOk = Math.min(zs[0], zs[1], zs[2]) >= BLEND_MINZ;
-      blendOk = bl >= BLEND_THR && leader16 && minzOk;
-    }
-  }
-
-  // --- Mean-reversion probe (H37/H84/H88): extra path, not a v4 replacement ---
+  // Probe mean-reversion H37/H75/H88/H96 (jalur TAMBAHAN, bukan pengganti
+  // gate utama): beli saat z20 < -3,0 DAN half-life AR(1) trailing-60
+  // dalam [5, 60]; throttle khusus probe (cooldown + markup buku probe).
   let mrOk = false;
   {
-    const h = S.hist[asset];
+    const h = st.hist[asset] || [];
     const z20 = zscore20(h, 20);
     if (z20 !== null && z20 < MR_Z_ENTRY) {
       const hl = halfLife(h, 60);
       mrOk = hl !== null && hl > 0 && hl >= MR_HL_MIN && hl <= MR_HL_MAX;
-      // H88: the probe itself is throttled by its own book.
       if (mrOk) {
-        const mlss = S.mrLastSellStep[asset] ?? -1e9;
-        if (step - mlss < COOLDOWN) {
-          mrOk = false;
-        } else {
-          const mlsp = S.mrLastSellPrice[asset];
-          if (mlsp !== undefined && c <= mlsp * (1.0 + REENTRY_MARKUP)) mrOk = false;
+        const mlss = st.mrLastSellStep[asset] === undefined ? -1e9 : st.mrLastSellStep[asset];
+        if (step - mlss < COOLDOWN) mrOk = false;
+        else {
+          const mlsp = st.mrLastSellPrice[asset];
+          if (mlsp !== undefined && cp <= mlsp * (1.0 + REENTRY_MARKUP)) mrOk = false;
         }
       }
     }
   }
   if (mrOk) {
-    const reserved = reservedBuys();
-    const freePct = eq > 0 ? Math.trunc(((S.btc - reserved) / eq) * 100) : 0;
+    const reserved = sumBuyPending();
+    const freePct = eq > 0 ? Math.trunc(((st.btc - reserved) / eq) * 100) : 0;
     let pct = Math.min(MR_PCT, freePct);
     if (pct >= 20) {
       pct = Math.floor(pct / 20) * 20;
-      S.pending[asset] = { side: 'buy', amount: Math.floor((eq * pct) / 100), t };
-      S.entryStep[asset] = step;
-      S.mr[asset] = { step };
+      st.pending[asset] = { side: 'buy', amount: Math.floor((eq * pct) / 100), t: tt };
+      st.entryStep[asset] = step;
+      st.mr[asset] = { step };
       return { action: 'buy', pct };
     }
-    // Probe unaffordable (cash < 20% of holdings): fall through to v4.
   }
 
-  // --- Main gate (v4 + blend/dip-rotation alternatives) ---
-  if (r48 < ENTER_R_LONG && !blendOk) return HOLD;
-  if (r16 < ENTER_R_MID && !blendOk && !dipRotOk) return HOLD;
-  let breadth = 0;
-  for (const a of Object.keys(S.hist)) {
-    const r = ret(a, R_LONG);
-    if (r !== null && r >= BREADTH_R_LONG) breadth += 1;
+  // Jalur blend H65/H70: rata-rata z8/z16/z48 >= 2,0, pemimpin r16,
+  // min-z horizon >= 1,0 — MENGGANTIKAN bukti r48/breadth.
+  let blendOk = false;
+  {
+    const zs = blendZs(asset, BLEND_LOOK);
+    let bl: number | null = null;
+    if (zs !== null) {
+      const w = 1 / 3;
+      bl = w * zs[0] + w * zs[1] + w * zs[2];
+    }
+    const mkeys = Object.keys(mids);
+    let leader16 = false;
+    if (mkeys.length > 0) {
+      let best = mkeys[0];
+      for (const kk of mkeys) if (mids[kk] > mids[best]) best = kk;
+      leader16 = asset === best;
+    }
+    let minzOk = true;
+    if (BLEND_MINZ > 0) {
+      minzOk = zs !== null && Math.min(zs[0], zs[1], zs[2]) >= BLEND_MINZ;
+    }
+    blendOk = bl !== null && bl >= BLEND_THR && leader16 && minzOk;
   }
-  if (breadth < BREADTH_MIN && !blendOk) return HOLD;
-  if (lc <= ema) return HOLD;
-  const zAsset = z[asset] !== undefined ? z[asset] : 0.0;
-  if (zAsset < ENTER_Z && !dipRotOk) return HOLD;
-  const reserved = reservedBuys();
-  const freePct = eq > 0 ? Math.trunc(((S.btc - reserved) / eq) * 100) : 0;
+
+  // Gate utama v4: r48 >= 2% (atau jalur blend), r16 >= 1,2% (atau blend
+  // / dip-rotation), breadth >= 2 (atau blend), close > EMA-24, z >= -0,5
+  // (atau dip-rotation).
+  if (r48 < ENTER_R_LONG && !blendOk) return { action: 'hold' };
+  if (r16 < ENTER_R_MID && !blendOk && !dipRotOk) return { action: 'hold' };
+  let breadth = 0;
+  for (const a of Object.keys(st.hist)) {
+    const r = ret(a, R_LONG);
+    if (r !== null && r >= BREADTH_R_LONG) breadth++;
+  }
+  if (breadth < BREADTH_MIN && !blendOk) return { action: 'hold' };
+  if (lc <= ema) return { action: 'hold' };
+  if ((z[asset] === undefined ? 0.0 : z[asset]) < ENTER_Z && !dipRotOk) return { action: 'hold' };
+
+  const reserved = sumBuyPending();
+  const freePct = eq > 0 ? Math.trunc(((st.btc - reserved) / eq) * 100) : 0;
   let pct = Math.min(BUY_BASE, freePct);
-  if (pct < 20) return HOLD;
+  if (pct < 20) return { action: 'hold' };
   pct = Math.floor(pct / 20) * 20;
-  S.soldLeader = null;
-  S.pending[asset] = { side: 'buy', amount: Math.floor((eq * pct) / 100), t };
-  S.entryStep[asset] = step;
-  // Minervini bracket at entry: contraction low - 1% stop, +2R target.
-  if (!(asset in S.bracket)) {
-    const hl = S.hl[asset];
-    if (hl.length >= 5) {
+  st.soldLeader = null;
+  st.pending[asset] = { side: 'buy', amount: Math.floor((eq * pct) / 100), t: tt };
+  st.entryStep[asset] = step;
+  // Bracket Minervini H19 saat entry (pertama menang; pyramid tak mereset):
+  // stop = low terendah 20 langkah - 1%, target = entry + 2R.
+  if (st.bracket[asset] === undefined) {
+    const hlArr = st.hl[asset] || [];
+    if (hlArr.length >= 5) {
+      const win = hlArr.slice(-BRACKET_N);
       let clow = Infinity;
-      for (let i = Math.max(0, hl.length - BRACKET_N); i < hl.length; i++) {
-        if (hl[i][1] < clow) clow = hl[i][1];
-      }
+      for (const pair of win) if (pair[1] < clow) clow = pair[1];
       const stop = clow - Math.log1p(BRACKET_STOP_BUF);
       const risk = lc - stop;
-      if (risk > 0) S.bracket[asset] = { stop, target: lc + BRACKET_TARGET_R * risk };
+      if (risk > 0) st.bracket[asset] = { stop, target: lc + BRACKET_TARGET_R * risk };
     }
   }
   return { action: 'buy', pct };
 }
 
-/**
- * Every line of stdin, split on "\n" alone and decoded as UTF-8; each is
- * answered before the next is read on.
- */
 async function* stdinLines(): AsyncGenerator<string> {
   let rest: Buffer = Buffer.alloc(0);
   for await (const chunk of process.stdin as AsyncIterable<Buffer>) {
@@ -669,50 +692,8 @@ async function* stdinLines(): AsyncGenerator<string> {
   if (rest.length > 0) yield rest.toString('utf8');
 }
 
-let t0: number | null = null;
-
-/** The decision for one candle line. A line it cannot read is answered
- *  hold, so it stays in lockstep whatever comes. */
-function decideLine(line: string): object {
-  let c: { asset?: unknown; t?: unknown; open?: unknown; high?: unknown; low?: unknown; close?: unknown };
-  try {
-    c = JSON.parse(line);
-  } catch {
-    return HOLD;
-  }
-  if (c === null || typeof c !== 'object') return HOLD;
-  const { asset, t, open, high, low, close } = c;
-  if (
-    typeof asset !== 'string' ||
-    !Number.isSafeInteger(t) ||
-    typeof open !== 'string' ||
-    typeof high !== 'string' ||
-    typeof low !== 'string' ||
-    typeof close !== 'string' ||
-    !/^[0-9]{1,20}$/.test(open) ||
-    !/^[0-9]{1,20}$/.test(high) ||
-    !/^[0-9]{1,20}$/.test(low) ||
-    !/^[0-9]{1,20}$/.test(close)
-  ) {
-    return HOLD;
-  }
-  if (t0 === null) t0 = t as number;
-  const step = Math.round(((t as number) - t0) / STEP_MS);
-  return decide(
-    step,
-    asset,
-    t as number,
-    Number(open),
-    Number(high),
-    Number(low),
-    Number(close),
-  );
-}
-
 for await (const line of stdinLines()) {
-  // Wait for the pipe to take the answer before reading on: one line out
-  // per line in, in lockstep.
-  if (!process.stdout.write(`${JSON.stringify(decideLine(line))}\n`)) {
+  if (!process.stdout.write(JSON.stringify(decide(line)) + '\n')) {
     await new Promise<void>((resolve) => process.stdout.once('drain', resolve));
   }
 }
