@@ -1,4 +1,5 @@
 // BTC Ledger v10 — trend rider with blended-lookback momentum entry (H65).
+// v10-repair: re-authored in the primary session (cron job btc-ledger-v10-repair) for bundle provenance; logic identical to commit e93b5f7.
 //
 // Written fresh in this session as a faithful TypeScript translation of the
 // Python reference strategy (strat37.py: v9 stack + H65). The bot starts
@@ -486,6 +487,11 @@ function decide(
   if (r16 === null || r48 === null) return { action: "hold" };
 
   // H65 blended-lookback path replaces the r48 / breadth evidence.
+  // Hypothesis: ignition is a 48-step move that is extreme against a
+  // trailing distribution still low after chop, while a spike lifts its
+  // own baseline — so the long-horizon z-score separates the two, and the
+  // blend fires exactly once pre-230 (RAY 229). Threshold 2.0 is the
+  // standard 2-sigma level; 2.2 is identical, 1.8 fires chop (diag65).
   const blendOk = blendEntryOk(asset, mids);
   if (r48 < P.enterRLong && !blendOk) return { action: "hold" };
   if (r16 < P.enterRMid && !blendOk) return { action: "hold" };
