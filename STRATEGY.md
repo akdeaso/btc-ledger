@@ -201,7 +201,9 @@ risk on a confirmed multi-hour regime move:
   mean is negative on every seed. On the full window the filter costs
   one winner on paper (SOL 220 at RSI 29.8, gross +1.21%) but the probe
   re-fires one step later at 221 at RSI < 25 and a lower price, so the
-  full score still rises. Score 1.132214 (+0.005619 over v14), final
+  full score still rises. The filter also holds on the seed tie-breaker:
+  on seeds 20261208/20261209 the mean delta vs v14 is -0.000040 /
+  -0.000798, dominating H119's -0.000473 / -0.001593 on both. Score 1.132214 (+0.005619 over v14), final
   1.160034, drawdown 2.40%, 9 trades. Bootstrap holds the v14 median
   (1.013576) with a better mean (1.003688 vs 1.003252, 18/40 above
   1.02; halves 1.0046 / 1.1356) — the fourth consecutive version to
